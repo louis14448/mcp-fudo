@@ -1,0 +1,14 @@
+fudo:
+  login: admin@autenticofrenchtacos
+  password: ""
+  base_url: https://api.fu.do
+
+http:
+  timeout_seconds: 30
+  max_retries: 3
+
+agent:
+  openrouter_api_key: ""
+  model: "qwen/qwen3-235b-a22b:free"
+
+log_level: info
