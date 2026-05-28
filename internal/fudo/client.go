@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -49,6 +50,10 @@ func (c *Client) authenticate(ctx context.Context) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("fudo-cluster-id", "0")
+	req.Header.Set("Origin", "https://app-v2.fu.do")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:151.0) Gecko/20100101 Firefox/151.0")
+	req.Header.Set("Accept", "application/json, text/plain, */*")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return err
@@ -93,7 +98,8 @@ func (c *Client) do(ctx context.Context, method, path string, params url.Values,
 
 	u := c.baseURL + path
 	if len(params) > 0 {
-		u += "?" + params.Encode()
+		// FUDO rejects %3A in timestamps — use literal colons in the query string
+		u += "?" + strings.ReplaceAll(params.Encode(), "%3A", ":")
 	}
 
 	var bodyReader io.Reader
@@ -110,6 +116,11 @@ func (c *Client) do(ctx context.Context, method, path string, params url.Values,
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("fudo-cluster-id", "0")
+	req.Header.Set("Origin", "https://app-v2.fu.do")
+	req.Header.Set("Referer", "https://app-v2.fu.do/")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:151.0) Gecko/20100101 Firefox/151.0")
+	req.Header.Set("Accept", "application/json, text/plain, */*")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
