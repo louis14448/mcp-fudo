@@ -2,3 +2,7 @@ config.yml
 *.token
 /server
 /agent
+bin/
+.claude**
+CLAUDE.md
+ANALYSE_PROJET.md

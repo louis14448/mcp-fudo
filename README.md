@@ -1,0 +1,126 @@
+# mcp-fudo
+
+MCP server that exposes [FUDO](https://fu.do) POS data as tools for Claude and any tool-use compatible LLM.
+
+Built for **Autentiko French Tacos** (Santiago, Chile) — full sales history available since 2018 via the FUDO API.
+
+## Architecture
+
+```
+FudoClient (HTTP + JWT)
+    ├── MCP server (stdio)  →  Claude Code / Claude Desktop
+    └── CLI agent           →  OpenRouter (Llama, Qwen, …)
+```
+
+`FudoClient` is a standalone package with no dependency on MCP — both binaries share the same tool definitions and HTTP client.
+
+## Tools
+
+### Aggregated data — safe for long date ranges
+
+| Tool | Description |
+|------|-------------|
+| `get_sales_summary` | Revenue by period: totals per sale type, payment method, ticket count. Accepts `d/w/m` granularity. |
+| `get_tips_summary` | Total and count of tips over a period. |
+| `get_expenses_summary` | Expense totals via JSON:API endpoint. |
+
+### Detailed data — recommended window: max 1 week
+
+| Tool | Description |
+|------|-------------|
+| `get_sales` | Full tickets with order lines, payments, and delivery data. |
+| `get_stock_movements` | Stock movements with full sale context per line. |
+| `get_tips` | Tips with full associated sale. |
+| `get_expenses` | Auto-paginated expenses (50/page). |
+| `get_cash_movements` | Cash in/out entries. |
+| `get_cash_counts` | End-of-day cash register closures. |
+
+### Referentials — no date filter, load once
+
+| Tool | Description |
+|------|-------------|
+| `get_products` | Full product catalog (active and inactive, with recipes and combos). |
+| `get_ingredients` | Ingredients with costs, stock levels, and proportions. |
+| `get_providers` | Suppliers with contact info and account balance. |
+| `get_guests` | Registered customers with address and discount. |
+| `get_payment_types` | Available payment methods (cash, card, Rappi, UberEats, …). |
+| `get_product_categories` | Product categories with subcategories and online menu settings. |
+| `get_ingredient_categories` | Ingredient categories (PROTEINAS, SALSA, EMBALAJE, …). |
+| `get_combo_groups` | Combo/modifier groups attached to products (sauces, extras, …). |
+| `get_price_lists` | Special price lists (happy hour, promos, delivery rates). |
+| `get_kitchens` | Preparation stations. |
+| `get_rooms` | Dining rooms. |
+| `get_cash_registers` | Cash registers. |
+| `get_tables` | Physical tables with number, room, position, and active sale. |
+
+## Configuration
+
+Copy `config.example.yml` to `config.yml` and fill in your credentials:
+
+```yaml
+fudo:
+  login: admin@yourrestaurant
+  password: ""
+  base_url: https://api.fu.do
+
+http:
+  timeout_seconds: 30
+
+agent:
+  openrouter_api_key: ""
+  model: "qwen/qwen3-235b-a22b:free"
+
+log_level: info
+```
+
+## Build
+
+```bash
+go build -o bin/mcp-fudo-server ./cmd/server
+go build -o bin/mcp-fudo-agent  ./cmd/agent
+```
+
+## Usage
+
+### MCP server (Claude Code / Claude Desktop)
+
+Register the server in your Claude Code project config:
+
+```bash
+claude mcp add fudo /path/to/bin/mcp-fudo-server --scope project
+```
+
+Claude Code launches the binary automatically at conversation start. The server communicates over stdio using the MCP protocol.
+
+### CLI agent (OpenRouter)
+
+Interactive conversational agent that calls FUDO tools to answer questions:
+
+```bash
+./bin/mcp-fudo-agent
+```
+
+```
+Agent FUDO — Autentiko French Tacos
+Model: qwen/qwen3-235b-a22b:free
+Enter your question (Ctrl+D to quit):
+
+> What were the total sales last week?
+```
+
+## Implementation notes
+
+**JWT auth** — obtained via `POST /authenticate`, stored in memory only, automatically refreshed on 401.
+
+**Santiago timezone** — all dated requests use `T04:00:00.000Z` as day start (UTC-4 winter time). Handled internally by `toFudoTimestamp`.
+
+**Two API formats** — most endpoints return plain JSON objects/arrays; `/v1alpha1/expenses/` uses JSON:API with `data[]` + `included[]`. A `resolveJSONAPI` helper flattens relationships before returning results.
+
+**Expenses pagination** — `GET /v1alpha1/expenses/` returns 50 records per page. `get_expenses` iterates automatically until all pages are fetched.
+
+## Stack
+
+- Go 1.22+
+- [mcp-go](https://github.com/mark3labs/mcp-go) — MCP server implementation
+- `net/http` — FUDO API client
+- `gopkg.in/yaml.v3` — configuration
