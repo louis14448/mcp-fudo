@@ -82,12 +82,22 @@ var nowFunc = time.Now
 // defaultCashCountsDays is the window get_cash_counts uses without dates.
 const defaultCashCountsDays = 30
 
+// santiagoLocation is the restaurant's zone, used only to pick "today" for
+// default ranges. It falls back to the UTC-4 day convention when the system
+// has no tz database.
+func santiagoLocation() *time.Location {
+	if loc, err := time.LoadLocation("America/Santiago"); err == nil {
+		return loc
+	}
+	return time.FixedZone("UTC-4", -4*60*60)
+}
+
 // cashCountsRange resolves optional t1/t2 dates into FUDO timestamps, using
 // the toFudoTimestamp day convention. Missing t2 means tomorrow (so today is
 // included); missing t1 means defaultCashCountsDays before t2.
 func cashCountsRange(t1, t2 string, now time.Time) (string, string, error) {
 	if t2 == "" {
-		today := now.In(time.FixedZone("UTC-4", -4*60*60))
+		today := now.In(santiagoLocation())
 		t2 = today.AddDate(0, 0, 1).Format("2006-01-02")
 	}
 	if t1 == "" {
