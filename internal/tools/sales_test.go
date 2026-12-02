@@ -2,8 +2,14 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
 
 func TestGetSales_callsCorrectEndpointWithTimestamps(t *testing.T) {
@@ -34,6 +40,92 @@ func TestGetSales_callsCorrectEndpointWithTimestamps(t *testing.T) {
 	}
 	if result != fixture {
 		t.Errorf("result = %q, want %q", result, fixture)
+	}
+}
+
+func salesPage(startID, n int) []byte {
+	m := map[string]any{}
+	for i := 0; i < n; i++ {
+		id := startID + i
+		m[strconv.Itoa(id)] = map[string]any{"id": id}
+	}
+	b, _ := json.Marshal(m)
+	return b
+}
+
+func TestGetSales_followsPagination(t *testing.T) {
+	var pages []string
+	mock := &mockClient{
+		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
+			p := params.Get("page")
+			pages = append(pages, p)
+			switch p {
+			case "1":
+				return salesPage(1000, salesPageSize), nil
+			case "2":
+				return salesPage(2000, salesPageSize), nil
+			case "3":
+				return salesPage(3000, 5), nil
+			}
+			t.Fatalf("unexpected page %q", p)
+			return nil, nil
+		},
+	}
+	def := findDef(salesDefs(mock), "get_sales")
+	result, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-08"})
+	if err != nil {
+		t.Fatalf("Handler() error = %v", err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatalf("result is not a JSON object: %v", err)
+	}
+	if len(got) != 2*salesPageSize+5 {
+		t.Errorf("got %d sales, want %d", len(got), 2*salesPageSize+5)
+	}
+	if strings.Join(pages, ",") != "1,2,3" {
+		t.Errorf("pages requested = %v, want 1,2,3", pages)
+	}
+}
+
+func TestGetSales_stopsWhenPageRepeats(t *testing.T) {
+	calls := 0
+	mock := &mockClient{
+		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
+			calls++
+			return salesPage(1000, salesPageSize), nil
+		},
+	}
+	def := findDef(salesDefs(mock), "get_sales")
+	if _, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-08"}); err != nil {
+		t.Fatalf("Handler() error = %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("calls = %d, want 2 (stop when a page brings no new sale)", calls)
+	}
+}
+
+func TestGetSales_retriesOnRateLimit(t *testing.T) {
+	old := rateLimitBackoff
+	rateLimitBackoff = []time.Duration{0, 0}
+	defer func() { rateLimitBackoff = old }()
+
+	calls := 0
+	mock := &mockClient{
+		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
+			calls++
+			if calls == 1 {
+				return nil, fudo.ErrRateLimit
+			}
+			return salesPage(1000, 3), nil
+		},
+	}
+	def := findDef(salesDefs(mock), "get_sales")
+	if _, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-08"}); err != nil {
+		t.Fatalf("Handler() error = %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("calls = %d, want 2", calls)
 	}
 }
 
