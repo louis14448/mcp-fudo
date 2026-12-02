@@ -121,9 +121,6 @@ func TestGetCashCounts_dateRange(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := time.LoadLocation("America/Santiago"); err != nil && strings.Contains(tc.name, "summer") {
-				t.Skip("no tz database")
-			}
 			withNow(t, tc.now)
 			client := newFixtureClient(t, nil)
 			out := callTool(t, allDefs(client), "get_cash_counts", tc.params)

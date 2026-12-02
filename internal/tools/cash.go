@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"sort"
 	"time"
+	_ "time/tzdata" // America/Santiago without a system tz database
 
 	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
@@ -83,13 +84,13 @@ var nowFunc = time.Now
 const defaultCashCountsDays = 30
 
 // santiagoLocation is the restaurant's zone, used only to pick "today" for
-// default ranges. It falls back to the UTC-4 day convention when the system
-// has no tz database.
+// default ranges. The time/tzdata import makes it load on any system.
 func santiagoLocation() *time.Location {
-	if loc, err := time.LoadLocation("America/Santiago"); err == nil {
-		return loc
+	loc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		panic("embedded tz database lacks America/Santiago: " + err.Error())
 	}
-	return time.FixedZone("UTC-4", -4*60*60)
+	return loc
 }
 
 // cashCountsRange resolves optional t1/t2 dates into FUDO timestamps, using
