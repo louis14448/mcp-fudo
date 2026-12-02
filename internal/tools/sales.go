@@ -85,10 +85,10 @@ func (a rawAmount) counts() bool {
 	return a.Canceled == nil && (a.Applied == nil || *a.Applied)
 }
 
-// saleTime is when the sale closed, or opened when it is still open, in
-// Santiago time. ok is false when FUDO sent neither timestamp.
+// saleTime is when the sale was created (the time /sales filters t1/t2 on),
+// else when it closed, in Santiago time. ok is false when FUDO sent neither.
 func (s *rawSale) saleTime() (time.Time, bool) {
-	for _, v := range []string{s.ClosedAt, s.CreatedAt} {
+	for _, v := range []string{s.CreatedAt, s.ClosedAt} {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
 			return t.In(santiagoLocation()), true
 		}
@@ -103,11 +103,17 @@ type fetchedSale struct {
 	sale rawSale
 }
 
+// Range caps for one get_sales call: each day costs at least one request.
+const (
+	maxListDays      = 31   // tickets (lean or full)
+	maxAggregateDays = 1100 // group_by, about 3 years
+)
+
 // fetchSales fetches every /sales page of each Santiago day from t1 to t2
 // (inclusive YYYY-MM-DD), salesConcurrency days at a time, and calls visit
 // once per distinct sale. visit calls are serialized. The first error stops
-// the remaining fetches.
-func fetchSales(ctx context.Context, client fudo.FudoClient, t1, t2 string, visit func(fetchedSale)) error {
+// the remaining fetches. keepRaw keeps each sale's raw JSON (full mode only).
+func fetchSales(ctx context.Context, client fudo.FudoClient, t1, t2 string, keepRaw bool, visit func(fetchedSale)) error {
 	if _, _, err := dayRange(t1, t2); err != nil {
 		return err
 	}
@@ -140,7 +146,7 @@ func fetchSales(ctx context.Context, client fudo.FudoClient, t1, t2 string, visi
 		go func() {
 			defer wg.Done()
 			for d := range jobs {
-				err := fetchSalesDay(ctx, client, d, func(sales []fetchedSale) {
+				err := fetchSalesDay(ctx, client, d, keepRaw, func(sales []fetchedSale) {
 					mu.Lock()
 					defer mu.Unlock()
 					for _, s := range sales {
@@ -174,7 +180,7 @@ func fetchSales(ctx context.Context, client fudo.FudoClient, t1, t2 string, visi
 
 // fetchSalesDay fetches the /sales pages of one Santiago day and hands each
 // decoded page to emit.
-func fetchSalesDay(ctx context.Context, client fudo.FudoClient, day time.Time, emit func([]fetchedSale)) error {
+func fetchSalesDay(ctx context.Context, client fudo.FudoClient, day time.Time, keepRaw bool, emit func([]fetchedSale)) error {
 	from := santiagoDayStart(day).UTC().Format(fudoTimeLayout)
 	to := santiagoDayStart(day.AddDate(0, 0, 1)).UTC().Format(fudoTimeLayout)
 	inDay := map[string]bool{}
@@ -189,6 +195,9 @@ func fetchSalesDay(ctx context.Context, client fudo.FudoClient, day time.Time, e
 			return err
 		}
 		var raws map[string]json.RawMessage
+		if empty := strings.TrimSpace(string(data)); empty == "[]" || empty == "null" || empty == "" {
+			return nil // PHP-style empty result
+		}
 		if err := json.Unmarshal(data, &raws); err != nil {
 			return fmt.Errorf("parse /sales %s page %d: %w", day.Format("2006-01-02"), page, err)
 		}
@@ -198,9 +207,12 @@ func fetchSalesDay(ctx context.Context, client fudo.FudoClient, day time.Time, e
 				continue
 			}
 			inDay[id] = true
-			s := fetchedSale{id: id, raw: raw}
+			s := fetchedSale{id: id}
 			if err := json.Unmarshal(raw, &s.sale); err != nil {
 				return fmt.Errorf("parse sale %s: %w", id, err)
+			}
+			if keepRaw {
+				s.raw = raw
 			}
 			sales = append(sales, s)
 		}
@@ -261,6 +273,15 @@ func parseSalesQuery(params map[string]any) (salesQuery, error) {
 	if q.full && (q.groupBy != nil || q.product != "") {
 		return q, fmt.Errorf("full=true returns raw tickets: it cannot be combined with group_by or product")
 	}
+	from, _ := parseDate(q.t1)
+	to, _ := parseDate(q.t2)
+	days := int(to.Sub(from).Hours()/24) + 1
+	if q.groupBy == nil && days > maxListDays {
+		return q, fmt.Errorf("%d days of tickets is too many (max %d): use group_by for long periods", days, maxListDays)
+	}
+	if days > maxAggregateDays {
+		return q, fmt.Errorf("%d days is too many (max %d): split the period", days, maxAggregateDays)
+	}
 	return q, nil
 }
 
@@ -311,7 +332,7 @@ func getSales(ctx context.Context, client fudo.FudoClient, cat *Catalog, params 
 // fullSales returns the raw FUDO sales indexed by id, as the API sends them.
 func fullSales(ctx context.Context, client fudo.FudoClient, q salesQuery) (string, error) {
 	var all []fetchedSale
-	if err := fetchSales(ctx, client, q.t1, q.t2, func(s fetchedSale) { all = append(all, s) }); err != nil {
+	if err := fetchSales(ctx, client, q.t1, q.t2, true, func(s fetchedSale) { all = append(all, s) }); err != nil {
 		return "", err
 	}
 	sortSales(all)
@@ -346,11 +367,19 @@ func sortSales(sales []fetchedSale) {
 // sales without one are dropped. total counts sales before the limit.
 func leanSales(ctx context.Context, client fudo.FudoClient, cat *Catalog, q salesQuery) (string, error) {
 	var all []fetchedSale
-	if err := fetchSales(ctx, client, q.t1, q.t2, func(s fetchedSale) { all = append(all, s) }); err != nil {
+	if err := fetchSales(ctx, client, q.t1, q.t2, false, func(s fetchedSale) { all = append(all, s) }); err != nil {
 		return "", err
 	}
 	sortSales(all)
+	// Names are best effort, except when the filter needs them: an empty
+	// result caused by a catalog error would look like "no sales".
 	products := cat.namesOrNil(ctx, kindProducts)
+	if q.product != "" {
+		var err error
+		if products, err = cat.Names(ctx, kindProducts); err != nil {
+			return "", fmt.Errorf("load product names: %w", err)
+		}
+	}
 	payments := cat.namesOrNil(ctx, kindPaymentTypes)
 	out := make([]map[string]any, 0, len(all))
 	for _, s := range all {
@@ -531,7 +560,7 @@ func aggregateSales(ctx context.Context, client fudo.FudoClient, cat *Catalog, q
 		return true
 	}
 
-	err := fetchSales(ctx, client, q.t1, q.t2, func(s fetchedSale) {
+	err := fetchSales(ctx, client, q.t1, q.t2, false, func(s fetchedSale) {
 		period := ""
 		if q.byPeriod != "" {
 			t, ok := s.sale.saleTime()
@@ -557,7 +586,7 @@ func aggregateSales(ctx context.Context, client fudo.FudoClient, cat *Catalog, q
 				}
 			}
 		}
-		if !counted && q.product == "" && !q.byProd {
+		if len(s.sale.Additions) == 0 && q.product == "" && !q.byProd {
 			add(s.id, period, nil, 0, 0, false) // a ticket without lines still counts
 			counted = true
 		}
@@ -632,7 +661,7 @@ func salesDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 			Name: "get_sales",
 			Description: "Ventes détaillées : par défaut tickets compacts (type, total, paiements, lignes produit/quantité/prix). " +
 				"group_by = totaux (quantité, montant, tickets) au lieu des tickets : OK sur longues périodes (ex. 24 mois par mois et produit). " +
-				"Sans group_by, fenêtre max recommandée : 1 semaine.",
+				"Sans group_by : 1 semaine recommandée, 31 jours max. Avec group_by : 1100 jours max. Périodes datées par création du ticket.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD (ex: 2026-05-01)", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse (ex: 2026-05-08)", Required: true},

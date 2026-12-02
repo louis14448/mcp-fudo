@@ -28,7 +28,7 @@ FudoClient (HTTP + JWT)
 
 | Tool | Description |
 |------|-------------|
-| `get_sales` | Compact tickets: type, total, payments with names, lines as product/count/price. `product` filters by name (case-insensitive substring), `limit` caps the tickets, `full=true` returns raw FUDO tickets. With `group_by` (`product`, `day`, `week`, `month`, `product,day`, `product,week`, `product,month`) it returns totals (quantity, amount, tickets) instead, fine over long periods. |
+| `get_sales` | Compact tickets: type, total, payments with names, lines as product/count/price. `product` filters by name (case-insensitive substring), `limit` caps the tickets, `full=true` returns raw FUDO tickets. With `group_by` (`product`, `day`, `week`, `month`, `product,day`, `product,week`, `product,month`) it returns totals (quantity, amount, tickets) instead, fine over long periods. Periods use the ticket creation time. Max range: 31 days of tickets, 1,100 days with `group_by`. |
 | `get_stock_movements` | Stock movements with product/ingredient names and `saleId`. `summary=true` returns totals per product or ingredient. |
 | `get_tips` | Tips: id, amount, payment type name, date, `saleId`. |
 | `get_expenses` | Auto-paginated expenses (50/page). |
