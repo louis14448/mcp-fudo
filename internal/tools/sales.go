@@ -275,11 +275,17 @@ func intParam(params map[string]any, key string) (int, error) {
 	return n, nil
 }
 
+// salesCallTimeout bounds one get_sales call, rate-limit waits included.
+// 24 months normally take about a minute.
+const salesCallTimeout = 15 * time.Minute
+
 func getSales(ctx context.Context, client fudo.FudoClient, params map[string]any) (string, error) {
 	q, err := parseSalesQuery(params)
 	if err != nil {
 		return "", err
 	}
+	ctx, cancel := context.WithTimeout(ctx, salesCallTimeout)
+	defer cancel()
 	switch {
 	case q.full:
 		return fullSales(ctx, client, q)
