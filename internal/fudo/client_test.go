@@ -282,3 +282,28 @@ func TestClient_emptyTokenIsAnError(t *testing.T) {
 		t.Errorf("err = %v, want a no-token error", err)
 	}
 }
+
+func TestClient_loginRateLimitIsRetried(t *testing.T) {
+	var auths atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/authenticate" {
+			if auths.Add(1) == 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]string{"token": "tok"})
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "user", "pass", 5*time.Second)
+	recordSleep(c)
+	if _, err := c.Get(context.Background(), "/data", nil); err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if auths.Load() != 2 {
+		t.Errorf("authentications = %d, want 2", auths.Load())
+	}
+}
