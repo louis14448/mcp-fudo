@@ -4,12 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"sort"
 	"time"
 
 	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
 
-func cashDefs(client fudo.FudoClient) []Definition {
+func cashDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 	return []Definition{
 		{
 			Name:        "get_cash_movements",
@@ -38,10 +39,11 @@ func cashDefs(client fudo.FudoClient) []Definition {
 		},
 		{
 			Name:        "get_cash_counts",
-			Description: "Clôtures de caisse avec détail des encaissements par moyen de paiement. Sans dates : 30 derniers jours.",
+			Description: "Clôtures de caisse : caisse, ouverture/clôture, fond initial, encaissé, restant, détail par moyen de paiement. Sans dates : 30 derniers jours.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD (défaut : il y a 29 jours)"},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD (défaut : demain, donc aujourd'hui inclus)"},
+				fullParam,
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
 				t1, t2, err := cashCountsRange(stringParam(params, "t1"), stringParam(params, "t2"), nowFunc())
@@ -55,11 +57,20 @@ func cashDefs(client fudo.FudoClient) []Definition {
 				if err != nil {
 					return "", err
 				}
+				if boolParam(params, "full") {
+					return string(data), nil
+				}
 				counts, err := decodeObjects(data)
 				if err != nil {
 					return "", err
 				}
-				return compactJSON(counts)
+				registers := cat.namesOrNil(ctx, kindCashRegisters)
+				paymentTypes := cat.namesOrNil(ctx, kindPaymentTypes)
+				out := make([]map[string]any, len(counts))
+				for i, c := range counts {
+					out[i] = leanCashCount(c, registers, paymentTypes)
+				}
+				return compactJSON(out)
 			},
 		},
 	}
@@ -95,4 +106,41 @@ func cashCountsRange(t1, t2 string, now time.Time) (string, string, error) {
 		return "", "", err
 	}
 	return from, to, nil
+}
+
+// leanCashCount keeps the closure totals (the per-date and outcome detail
+// maps, most of the raw size, stay available with full=true), resolves the cash
+// register name and renames payment type keys of the detail maps to names.
+func leanCashCount(c map[string]any, registers, paymentTypes map[string]string) map[string]any {
+	out := pick(c, "id", "openedAt", "closedAt", "init", "income", "outcome", "realLeftover", "fiscalIncome", "comment", "canceled")
+	setName(out, "cashRegister", c["cashRegisterId"], registers, "cashRegisterId")
+	for _, key := range []string{"leftoverDetail", "incomeDetail"} {
+		if detail, ok := c[key].(map[string]any); ok {
+			out[key] = byPaymentTypeName(detail, paymentTypes)
+		}
+	}
+	return out
+}
+
+// byPaymentTypeName copies a map keyed by payment type id, using the payment
+// type name as key when known and not already taken.
+func byPaymentTypeName(detail map[string]any, paymentTypes map[string]string) map[string]any {
+	out := make(map[string]any, len(detail))
+	ids := make([]string, 0, len(detail))
+	for id := range detail {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids) // deterministic choice when two keys share a name
+	for _, id := range ids {
+		key := id
+		if name := paymentTypes[id]; name != "" {
+			if _, taken := detail[name]; !taken {
+				if _, taken := out[name]; !taken {
+					key = name
+				}
+			}
+		}
+		out[key] = detail[id]
+	}
+	return out
 }

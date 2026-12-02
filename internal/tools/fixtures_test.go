@@ -93,7 +93,7 @@ func allDefs(client *fixtureClient) []Definition {
 	cat := NewCatalog(client, time.Hour)
 	var defs []Definition
 	defs = append(defs, stockDefs(client, cat)...)
-	defs = append(defs, cashDefs(client)...)
+	defs = append(defs, cashDefs(client, cat)...)
 	defs = append(defs, tipsDefs(client, cat)...)
 	defs = append(defs, referentialDefs(client, cat)...)
 	return defs

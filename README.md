@@ -33,7 +33,7 @@ FudoClient (HTTP + JWT)
 | `get_tips` | Tips: id, amount, payment type name, date, `saleId`. |
 | `get_expenses` | Auto-paginated expenses (50/page). |
 | `get_cash_movements` | Cash in/out entries. |
-| `get_cash_counts` | End-of-day cash register closures. Optional `t1`/`t2`; last 30 days by default. |
+| `get_cash_counts` | End-of-day cash register closures: key totals and per-payment-type detail (`full=true` for raw). Optional `t1`/`t2`; last 30 days by default. |
 
 ### Referentials — no date filter, load once
 
