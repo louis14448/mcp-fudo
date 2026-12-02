@@ -7,11 +7,11 @@ import (
 	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
 
-func tipsDefs(client fudo.FudoClient) []Definition {
+func tipsDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 	return []Definition{
 		{
 			Name:        "get_tips",
-			Description: "Pourboires détaillés avec vente embarquée. Fenêtre max recommandée : 1 semaine.",
+			Description: "Pourboires : id, montant, moyen de paiement, date, saleId. Fenêtre max recommandée : 1 semaine.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD", Required: true},
@@ -31,7 +31,16 @@ func tipsDefs(client fudo.FudoClient) []Definition {
 				if err != nil {
 					return "", err
 				}
-				return string(data), nil
+				tips, err := decodeObjects(data)
+				if err != nil {
+					return "", err
+				}
+				paymentTypes := cat.namesOrNil(ctx, kindPaymentTypes)
+				out := make([]map[string]any, len(tips))
+				for i, tip := range tips {
+					out[i] = leanTip(tip, paymentTypes)
+				}
+				return compactJSON(out)
 			},
 		},
 		{
@@ -60,4 +69,17 @@ func tipsDefs(client fudo.FudoClient) []Definition {
 			},
 		},
 	}
+}
+
+// leanTip keeps id, amount, createdAt and canceled (only when set), resolves
+// the payment type name and replaces the embedded sale with its id.
+func leanTip(tip map[string]any, paymentTypes map[string]string) map[string]any {
+	out := pick(tip, "id", "amount", "createdAt", "canceled")
+	setName(out, "paymentType", tip["paymentTypeId"], paymentTypes, "paymentTypeId")
+	if id := nestedID(tip, "sale"); id != nil {
+		out["saleId"] = id
+	} else if id := tip["saleId"]; id != nil {
+		out["saleId"] = id
+	}
+	return out
 }

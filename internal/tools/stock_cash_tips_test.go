@@ -3,29 +3,77 @@ package tools
 import (
 	"context"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 )
 
-func TestGetStockMovements(t *testing.T) {
+func TestGetStockMovements_lean(t *testing.T) {
+	client := newFixtureClient(t, map[string][]byte{"/products": productsWith404(t)})
+	out := callTool(t, allDefs(client), "get_stock_movements", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"})
+
+	want := `[{"createdAt":"2026-05-27T22:30:30-04:00","delta":-1,"eventType":"addition-create","id":1497958,"product":"COCA COLA","productId":404,"resulting":116,"saleId":151836}]`
+	if out != want {
+		t.Errorf("output =\n%s\nwant\n%s", out, want)
+	}
+	if got := client.params["/stock_movements"].Get("t1"); got != "2026-05-27T04:00:00.000Z" {
+		t.Errorf("t1 = %q, want 2026-05-27T04:00:00.000Z", got)
+	}
+}
+
+func TestGetStockMovements_ingredientAndExpense(t *testing.T) {
+	movements := []byte(`[{"id":1,"eventType":"expense-create","delta":5.5,"productId":null,"ingredientId":220,"expense":{"id":77,"amount":1000},"sale":null,"comment":""}]`)
+	client := newFixtureClient(t, map[string][]byte{"/stock_movements": movements})
+	out := callTool(t, allDefs(client), "get_stock_movements", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"})
+
+	want := `[{"delta":5.5,"eventType":"expense-create","expenseId":77,"id":1,"ingredient":"Papel Antigrasa","ingredientId":220}]`
+	if out != want {
+		t.Errorf("output =\n%s\nwant\n%s", out, want)
+	}
+}
+
+func TestGetStockMovements_summary(t *testing.T) {
+	movements := []byte(`[
+		{"id":1,"eventType":"addition-create","delta":-1.0,"productId":404,"ingredientId":null},
+		{"id":2,"eventType":"addition-create","delta":-2.0,"productId":404,"ingredientId":null},
+		{"id":3,"eventType":"manual","delta":10.0,"productId":404,"ingredientId":null},
+		{"id":4,"eventType":"combo-addition-create","delta":-0.09,"productId":null,"ingredientId":220},
+		{"id":5,"eventType":"combo-addition-create","delta":-0.09,"productId":null,"ingredientId":220},
+		{"id":6,"eventType":"combo-addition-create","delta":-0.09,"productId":null,"ingredientId":220},
+		{"id":7,"eventType":"manual","delta":-3.0,"productId":999,"ingredientId":null}
+	]`)
+	client := newFixtureClient(t, map[string][]byte{
+		"/stock_movements": movements,
+		"/products":        productsWith404(t),
+	})
+	out := callTool(t, allDefs(client), "get_stock_movements", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28", "summary": "true"})
+
+	want := `[` +
+		`{"byEvent":{"manual":-3},"delta":-3,"movements":1,"productId":999},` +
+		`{"byEvent":{"combo-addition-create":-0.27},"delta":-0.27,"ingredient":"Papel Antigrasa","ingredientId":220,"movements":3},` +
+		`{"byEvent":{"addition-create":-3,"manual":10},"delta":7,"movements":3,"product":"COCA COLA","productId":404}` +
+		`]`
+	if out != want {
+		t.Errorf("output =\n%s\nwant\n%s", out, want)
+	}
+}
+
+func TestGetStockMovements_catalogFailureKeepsIDs(t *testing.T) {
 	mock := &mockClient{
 		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
-			if path != "/stock_movements" {
-				t.Errorf("path = %q, want /stock_movements", path)
+			if path == "/stock_movements" {
+				return []byte(`[{"id":1,"delta":-1.0,"productId":404,"sale":{"id":9}}]`), nil
 			}
-			if params.Get("t1") != "2026-05-27T04:00:00.000Z" {
-				t.Errorf("t1 = %q, want 2026-05-27T04:00:00.000Z", params.Get("t1"))
-			}
-			return []byte(`[]`), nil
+			return nil, context.DeadlineExceeded
 		},
 	}
-	defs := stockDefs(mock)
-	def := findDef(defs, "get_stock_movements")
-	if def == nil {
-		t.Fatal("get_stock_movements not found")
-	}
-	_, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"})
+	defs := stockDefs(mock, NewCatalog(mock, time.Hour))
+	out, err := findDef(defs, "get_stock_movements").Handler(context.Background(), map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"})
 	if err != nil {
 		t.Fatalf("Handler() error = %v", err)
+	}
+	if want := `[{"delta":-1,"id":1,"productId":404,"saleId":9}]`; out != want {
+		t.Errorf("output = %s, want %s", out, want)
 	}
 }
 
@@ -49,43 +97,82 @@ func TestGetCashMovements(t *testing.T) {
 	}
 }
 
-func TestGetCashCounts_noDateParams(t *testing.T) {
-	mock := &mockClient{
-		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
-			if path != "/cash_counts" {
-				t.Errorf("path = %q, want /cash_counts", path)
+func withNow(t *testing.T, now time.Time) {
+	t.Helper()
+	prev := nowFunc
+	nowFunc = func() time.Time { return now }
+	t.Cleanup(func() { nowFunc = prev })
+}
+
+func TestGetCashCounts_dateRange(t *testing.T) {
+	// The fixture holds one cash count created 2026-05-27T12:24:47-04:00.
+	cases := []struct {
+		name   string
+		now    time.Time
+		params map[string]any
+		kept   bool
+	}{
+		{"default window includes recent", time.Date(2026, 6, 10, 2, 0, 0, 0, time.UTC), map[string]any{}, true},
+		{"default window excludes older than 30 days", time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC), map[string]any{}, false},
+		{"default window keeps day 30", time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC), map[string]any{}, true},
+		{"explicit range", time.Time{}, map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"}, true},
+		{"t1 after count", time.Time{}, map[string]any{"t1": "2026-05-28", "t2": "2026-05-30"}, false},
+		{"t2 excluded day", time.Time{}, map[string]any{"t1": "2026-05-20", "t2": "2026-05-27"}, false},
+		{"only t1", time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC), map[string]any{"t1": "2026-05-01"}, true},
+		{"only t2", time.Time{}, map[string]any{"t2": "2026-06-20"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withNow(t, tc.now)
+			client := newFixtureClient(t, nil)
+			out := callTool(t, allDefs(client), "get_cash_counts", tc.params)
+			kept := out != "[]"
+			if kept != tc.kept {
+				t.Errorf("kept = %v, want %v (output %s)", kept, tc.kept, out)
 			}
-			return []byte(`{}`), nil
-		},
-	}
-	defs := cashDefs(mock)
-	def := findDef(defs, "get_cash_counts")
-	if def == nil {
-		t.Fatal("get_cash_counts not found")
-	}
-	_, err := def.Handler(context.Background(), map[string]any{})
-	if err != nil {
-		t.Fatalf("Handler() error = %v", err)
+		})
 	}
 }
 
-func TestGetTips(t *testing.T) {
-	mock := &mockClient{
-		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
-			if path != "/tips" {
-				t.Errorf("path = %q, want /tips", path)
-			}
-			return []byte(`{}`), nil
-		},
+func TestGetCashCounts_invalidDate(t *testing.T) {
+	client := newFixtureClient(t, nil)
+	def := findDef(allDefs(client), "get_cash_counts")
+	if _, err := def.Handler(context.Background(), map[string]any{"t1": "27/05/2026"}); err == nil {
+		t.Error("expected error for invalid t1")
 	}
-	defs := tipsDefs(mock)
-	def := findDef(defs, "get_tips")
-	if def == nil {
-		t.Fatal("get_tips not found")
+	if client.callCount("/cash_counts") != 0 {
+		t.Error("FUDO called despite invalid date")
 	}
-	_, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-31"})
-	if err != nil {
-		t.Fatalf("Handler() error = %v", err)
+}
+
+func TestGetCashCounts_dropsNulls(t *testing.T) {
+	withNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+	out := callTool(t, allDefs(newFixtureClient(t, nil)), "get_cash_counts", map[string]any{})
+	for _, null := range []string{"null", `"comment"`, `"canceled"`} {
+		if strings.Contains(out, null) {
+			t.Errorf("output contains %s: %s", null, out)
+		}
+	}
+}
+
+func TestGetTips_lean(t *testing.T) {
+	client := newFixtureClient(t, nil)
+	out := callTool(t, allDefs(client), "get_tips", map[string]any{"t1": "2026-05-01", "t2": "2026-05-31"})
+
+	want := `[{"amount":"4365.0","createdAt":"2026-05-27T22:30:02-04:00","id":50791,"paymentType":"Tarjeta","saleId":151821}]`
+	if out != want {
+		t.Errorf("output =\n%s\nwant\n%s", out, want)
+	}
+}
+
+func TestGetTips_canceledAndUnknownPaymentType(t *testing.T) {
+	tips := []byte(`{"2":{"id":2,"amount":"10.0","canceled":true,"paymentTypeId":99,"createdAt":"x","sale":{"id":5}},"1":{"id":1,"amount":"20.0","canceled":null,"paymentTypeId":1,"createdAt":"y","sale":null}}`)
+	client := newFixtureClient(t, map[string][]byte{"/tips": tips})
+	out := callTool(t, allDefs(client), "get_tips", map[string]any{"t1": "2026-05-01", "t2": "2026-05-31"})
+
+	want := `[{"amount":"20.0","createdAt":"y","id":1,"paymentType":"Efectivo"},{"amount":"10.0","canceled":true,"createdAt":"x","id":2,"paymentTypeId":99,"saleId":5}]`
+	if out != want {
+		t.Errorf("output =\n%s\nwant\n%s", out, want)
 	}
 }
 
@@ -98,7 +185,7 @@ func TestGetTipsSummary(t *testing.T) {
 			return []byte(`{"tipsCount":10,"total":"50000"}`), nil
 		},
 	}
-	defs := tipsDefs(mock)
+	defs := tipsDefs(mock, NewCatalog(mock, time.Hour))
 	def := findDef(defs, "get_tips_summary")
 	if def == nil {
 		t.Fatal("get_tips_summary not found")
