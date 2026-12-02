@@ -14,14 +14,10 @@ func tipsDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 			Description: "Pourboires : id, montant, moyen de paiement, date, saleId. Fenêtre max recommandée : 1 semaine.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
-				{Name: "t2", Description: "Date fin YYYY-MM-DD", Required: true},
+				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				t1, err := toFudoTimestamp(stringParam(params, "t1"))
-				if err != nil {
-					return "", err
-				}
-				t2, err := toFudoTimestamp(stringParam(params, "t2"))
+				t1, t2, err := dateParamsRange(params)
 				if err != nil {
 					return "", err
 				}
@@ -48,14 +44,10 @@ func tipsDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 			Description: "Total et nombre de pourboires sur une période. OK sur longues périodes.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
-				{Name: "t2", Description: "Date fin YYYY-MM-DD", Required: true},
+				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				t1, err := toFudoTimestamp(stringParam(params, "t1"))
-				if err != nil {
-					return "", err
-				}
-				t2, err := toFudoTimestamp(stringParam(params, "t2"))
+				t1, t2, err := dateParamsRange(params)
 				if err != nil {
 					return "", err
 				}

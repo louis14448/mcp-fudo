@@ -143,3 +143,49 @@ func TestGetExpensesSummary_postsCorrectBody(t *testing.T) {
 		t.Errorf("data.type = %v, want ExpensesSummary", data["type"])
 	}
 }
+
+func TestGetExpenses_inclusiveFilterAndPayments(t *testing.T) {
+	var filter string
+	mock := &mockClient{
+		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
+			filter = params.Get("filter[createdAt]")
+			return []byte(expensesFixture), nil
+		},
+	}
+	def := findDef(expensesDefs(mock), "get_expenses")
+	result, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-31"})
+	if err != nil {
+		t.Fatalf("Handler() error = %v", err)
+	}
+	// createdAt has second precision: the last second of 2026-05-31 in Santiago.
+	if want := "and(gte.2026-05-01T04:00:00.000Z,lte.2026-06-01T03:59:59.000Z)"; filter != want {
+		t.Errorf("filter[createdAt] = %q, want %q", filter, want)
+	}
+	var items []map[string]any
+	if err := json.Unmarshal([]byte(result), &items); err != nil {
+		t.Fatal(err)
+	}
+	payments, _ := items[0]["payments"].([]any)
+	if len(payments) != 2 {
+		t.Errorf("payments = %v, want 2 resolved payments", items[0]["payments"])
+	}
+}
+
+func TestGetExpensesSummary_inclusiveFilter(t *testing.T) {
+	var body map[string]any
+	mock := &mockClient{
+		postFunc: func(ctx context.Context, path string, b any) ([]byte, error) {
+			raw, _ := json.Marshal(b)
+			json.Unmarshal(raw, &body)
+			return []byte(`{}`), nil
+		},
+	}
+	def := findDef(expensesDefs(mock), "get_expenses_summary")
+	if _, err := def.Handler(context.Background(), map[string]any{"t1": "2026-12-01", "t2": "2026-12-31"}); err != nil {
+		t.Fatalf("Handler() error = %v", err)
+	}
+	filter := body["data"].(map[string]any)["attributes"].(map[string]any)["filter"].(map[string]any)
+	if want := "and(gte.2026-12-01T03:00:00.000Z,lte.2027-01-01T02:59:59.000Z)"; filter["createdAt"] != want {
+		t.Errorf("createdAt = %v, want %q", filter["createdAt"], want)
+	}
+}

@@ -15,15 +15,11 @@ func stockDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 			Description: "Mouvements de stock (ventes, ajustements, dépenses) avec noms produit/ingrédient et saleId. Fenêtre max recommandée : 1 semaine.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
-				{Name: "t2", Description: "Date fin YYYY-MM-DD", Required: true},
+				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
 				{Name: "summary", Description: "true = totaux par produit/ingrédient au lieu des mouvements"},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				t1, err := toFudoTimestamp(stringParam(params, "t1"))
-				if err != nil {
-					return "", err
-				}
-				t2, err := toFudoTimestamp(stringParam(params, "t2"))
+				t1, t2, err := dateParamsRange(params)
 				if err != nil {
 					return "", err
 				}

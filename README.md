@@ -114,9 +114,9 @@ Enter your question (Ctrl+D to quit):
 
 **JWT auth** — obtained via `POST /authenticate`, stored in memory only, automatically refreshed on 401.
 
-**Santiago timezone** — all dated requests use `T04:00:00.000Z` as day start (UTC-4 winter time). Handled internally by `toFudoTimestamp`.
+**Santiago timezone and date ranges** — dated tools take `t1` and `t2` as `YYYY-MM-DD`, both inclusive. They are converted to the UTC start of the day in `America/Santiago` (daylight saving aware: `T04:00:00.000Z` in winter, `T03:00:00.000Z` in summer); `t2` becomes the start of the day after it. The tz database is embedded with `time/tzdata`, so the binary needs no system zone files.
 
-**Two API formats** — most endpoints return plain JSON objects/arrays; `/v1alpha1/expenses/` uses JSON:API with `data[]` + `included[]`. A `resolveJSONAPI` helper flattens relationships before returning results.
+**Two API formats** — most endpoints return plain JSON objects/arrays; `/v1alpha1/expenses/` uses JSON:API with `data[]` + `included[]`. A `resolveJSONAPI` helper flattens to-one and to-many relationships (for example `payments`) before returning results.
 
 **Expenses pagination** — `GET /v1alpha1/expenses/` returns 50 records per page. `get_expenses` iterates automatically until all pages are fetched.
 

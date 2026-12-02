@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
@@ -17,7 +18,7 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 			Description: "Dépenses détaillées avec fournisseur, catégorie et paiements. Toutes les pages sont récupérées automatiquement.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
-				{Name: "t2", Description: "Date fin YYYY-MM-DD", Required: true},
+				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
 				return getExpenses(ctx, client, params)
@@ -28,7 +29,7 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 			Description: "Résumé agrégé des dépenses par catégorie et fournisseur. OK sur longues périodes.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
-				{Name: "t2", Description: "Date fin YYYY-MM-DD", Required: true},
+				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
 				return getExpensesSummary(ctx, client, params)
@@ -38,16 +39,11 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 }
 
 func getExpenses(ctx context.Context, client fudo.FudoClient, params map[string]any) (string, error) {
-	t1, err := toFudoTimestamp(stringParam(params, "t1"))
-	if err != nil {
-		return "", err
-	}
-	t2, err := toFudoTimestamp(stringParam(params, "t2"))
+	filter, err := expensesCreatedAtFilter(params)
 	if err != nil {
 		return "", err
 	}
 
-	filter := fmt.Sprintf("and(gte.%s,lte.%s)", t1, t2)
 	const pageSize = 50
 
 	var allItems []map[string]any
@@ -90,11 +86,7 @@ func getExpenses(ctx context.Context, client fudo.FudoClient, params map[string]
 }
 
 func getExpensesSummary(ctx context.Context, client fudo.FudoClient, params map[string]any) (string, error) {
-	t1, err := toFudoTimestamp(stringParam(params, "t1"))
-	if err != nil {
-		return "", err
-	}
-	t2, err := toFudoTimestamp(stringParam(params, "t2"))
+	filter, err := expensesCreatedAtFilter(params)
 	if err != nil {
 		return "", err
 	}
@@ -104,7 +96,7 @@ func getExpensesSummary(ctx context.Context, client fudo.FudoClient, params map[
 			"type": "ExpensesSummary",
 			"attributes": map[string]any{
 				"filter": map[string]string{
-					"createdAt": fmt.Sprintf("and(gte.%s,lte.%s)", t1, t2),
+					"createdAt": filter,
 					"canceled":  "neq.true",
 				},
 			},
@@ -116,4 +108,16 @@ func getExpensesSummary(ctx context.Context, client fudo.FudoClient, params map[
 		return "", err
 	}
 	return string(data), nil
+}
+
+// expensesCreatedAtFilter builds the inclusive createdAt filter of the expenses
+// endpoints. Their filter takes lte, so the bound is the last second of the end
+// day (createdAt has second precision), not the start of the next day.
+func expensesCreatedAtFilter(params map[string]any) (string, error) {
+	from, to, err := dayRange(stringParam(params, "t1"), stringParam(params, "t2"))
+	if err != nil {
+		return "", err
+	}
+	last := to.Add(-time.Second)
+	return fmt.Sprintf("and(gte.%s,lte.%s)", from.Format(fudoTimeLayout), last.Format(fudoTimeLayout)), nil
 }
