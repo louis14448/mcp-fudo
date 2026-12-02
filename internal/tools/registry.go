@@ -20,13 +20,15 @@ type Param struct {
 }
 
 // All returns every tool definition, with handlers closed over client.
+// Referential tools and name resolution share one Catalog cache.
 func All(client fudo.FudoClient) []Definition {
+	cat := NewCatalog(client, DefaultCatalogTTL)
 	var defs []Definition
 	defs = append(defs, salesDefs(client)...)
-	defs = append(defs, stockDefs(client)...)
-	defs = append(defs, cashDefs(client)...)
-	defs = append(defs, tipsDefs(client)...)
+	defs = append(defs, stockDefs(client, cat)...)
+	defs = append(defs, cashDefs(client, cat)...)
+	defs = append(defs, tipsDefs(client, cat)...)
 	defs = append(defs, expensesDefs(client)...)
-	defs = append(defs, referentialDefs(client)...)
+	defs = append(defs, referentialDefs(client, cat)...)
 	return defs
 }

@@ -29,22 +29,24 @@ FudoClient (HTTP + JWT)
 | Tool | Description |
 |------|-------------|
 | `get_sales` | Full tickets with order lines, payments, and delivery data. |
-| `get_stock_movements` | Stock movements with full sale context per line. |
-| `get_tips` | Tips with full associated sale. |
+| `get_stock_movements` | Stock movements with product/ingredient names and `saleId`. `summary=true` returns totals per product or ingredient. |
+| `get_tips` | Tips: id, amount, payment type name, date, `saleId`. |
 | `get_expenses` | Auto-paginated expenses (50/page). |
 | `get_cash_movements` | Cash in/out entries. |
-| `get_cash_counts` | End-of-day cash register closures. |
+| `get_cash_counts` | End-of-day cash register closures: key totals and per-payment-type detail (`full=true` for raw). Optional `t1`/`t2`; last 30 days by default. |
 
 ### Referentials — no date filter, load once
 
+Products, ingredients, providers, payment types, product and ingredient categories, kitchens, rooms and cash registers are cached in memory for 1 hour and return only their key fields; pass `full=true` for the raw FUDO objects. The cache also resolves names in `get_stock_movements` and `get_tips`.
+
 | Tool | Description |
 |------|-------------|
-| `get_products` | Full product catalog (active and inactive, with recipes and combos). |
-| `get_ingredients` | Ingredients with costs, stock levels, and proportions. |
-| `get_providers` | Suppliers with contact info and account balance. |
+| `get_products` | Product catalog (active and inactive): id, name, category, price, active. |
+| `get_ingredients` | Ingredients: id, name, category, cost, stock. |
+| `get_providers` | Suppliers: id, name, active, comment, account balance. |
 | `get_guests` | Registered customers with address and discount. |
 | `get_payment_types` | Available payment methods (cash, card, Rappi, UberEats, …). |
-| `get_product_categories` | Product categories with subcategories and online menu settings. |
+| `get_product_categories` | Product categories and subcategories: id, name, parentId. |
 | `get_ingredient_categories` | Ingredient categories (PROTEINAS, SALSA, EMBALAJE, …). |
 | `get_combo_groups` | Combo/modifier groups attached to products (sauces, extras, …). |
 | `get_price_lists` | Special price lists (happy hour, promos, delivery rates). |
