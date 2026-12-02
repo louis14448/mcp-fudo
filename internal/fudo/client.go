@@ -46,11 +46,19 @@ type Client struct {
 	retryBudget time.Duration
 	sleep       func(ctx context.Context, d time.Duration) error
 
-	mu    sync.Mutex // guards token
-	token string
-
-	authMu sync.Mutex // single-flights authentication
+	mu       sync.Mutex // guards token and inflight
+	token    string
+	inflight *authCall // the login in progress, shared by every waiter
 }
+
+// authCall is one login shared by concurrent callers.
+type authCall struct {
+	done chan struct{}
+	err  error
+}
+
+// authTimeout bounds one login, which runs detached from any caller.
+const authTimeout = 30 * time.Second
 
 // Option configures a Client.
 type Option func(*Client)
@@ -69,7 +77,12 @@ func WithRetry(maxRetries int, budget time.Duration) Option {
 	}
 }
 
+// New returns a FUDO client. A timeout <= 0 uses 30 s, so no request can
+// hang forever.
 func New(baseURL, login, password string, timeout time.Duration, opts ...Option) *Client {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
 	c := &Client{
 		baseURL:     baseURL,
 		login:       login,
@@ -97,11 +110,12 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func (c *Client) authenticate(ctx context.Context) error {
+// authenticate logs in and returns a new token.
+func (c *Client) authenticate(ctx context.Context) (string, error) {
 	body, _ := json.Marshal(map[string]string{"login": c.login, "password": c.password})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/authenticate", bytes.NewReader(body))
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("fudo-cluster-id", "0")
@@ -110,22 +124,22 @@ func (c *Client) authenticate(ctx context.Context) error {
 	req.Header.Set("Accept", "application/json, text/plain, */*")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("fudo: authenticate returned %d", resp.StatusCode)
+		return "", fmt.Errorf("fudo: authenticate returned %d", resp.StatusCode)
 	}
 	var result struct {
 		Token string `json:"token"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return err
+		return "", err
 	}
-	c.mu.Lock()
-	c.token = result.Token
-	c.mu.Unlock()
-	return nil
+	if result.Token == "" {
+		return "", errors.New("fudo: authenticate returned no token")
+	}
+	return result.Token, nil
 }
 
 func (c *Client) Get(ctx context.Context, path string, params url.Values) ([]byte, error) {
@@ -160,31 +174,52 @@ func (c *Client) doWithRetry(ctx context.Context, method, path string, params ur
 	}
 }
 
-// currentToken returns the cached token, authenticating first when there is
-// none or when it is still the rejected token stale. Concurrent callers share
-// one authentication.
+// currentToken returns the cached token, logging in first when there is
+// none or when it is still the rejected token stale. Concurrent callers
+// share one login; each waiter can still give up when its ctx ends.
 func (c *Client) currentToken(ctx context.Context, stale string) (string, error) {
 	c.mu.Lock()
-	token := c.token
-	c.mu.Unlock()
-	if token != "" && token != stale {
+	if c.token != "" && c.token != stale {
+		token := c.token
+		c.mu.Unlock()
 		return token, nil
 	}
-
-	c.authMu.Lock()
-	defer c.authMu.Unlock()
-	c.mu.Lock()
-	token = c.token
-	c.mu.Unlock()
-	if token != "" && token != stale {
-		return token, nil // another caller authenticated while we waited
+	call := c.inflight
+	if call == nil {
+		call = &authCall{done: make(chan struct{})}
+		c.inflight = call
+		go c.runAuth(ctx, call)
 	}
-	if err := c.authenticate(ctx); err != nil {
-		return "", err
+	c.mu.Unlock()
+
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-call.done:
+	}
+	if call.err != nil {
+		return "", call.err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.token, nil
+}
+
+// runAuth performs the shared login. It is detached from the caller's
+// cancellation, so one caller giving up does not fail the others, and
+// bounded by authTimeout.
+func (c *Client) runAuth(ctx context.Context, call *authCall) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), authTimeout)
+	defer cancel()
+	token, err := c.authenticate(ctx)
+	c.mu.Lock()
+	if err == nil {
+		c.token = token
+	}
+	call.err = err
+	c.inflight = nil
+	c.mu.Unlock()
+	close(call.done)
 }
 
 // do sends one request with the cached token, unless that token is stale

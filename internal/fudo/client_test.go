@@ -244,3 +244,41 @@ func TestClient_firstLoginIsSingleFlight(t *testing.T) {
 		t.Errorf("authentications = %d, want 1", auths.Load())
 	}
 }
+
+func TestClient_loginWaiterHonorsContext(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/authenticate" {
+			<-release
+			json.NewEncoder(w).Encode(map[string]string{"token": "tok"})
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	c := New(srv.URL, "user", "pass", 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := c.Get(ctx, "/data", nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want DeadlineExceeded", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Errorf("waited %s for a stuck login", time.Since(start))
+	}
+}
+
+func TestClient_emptyTokenIsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "user", "pass", 5*time.Second)
+	if _, err := c.Get(context.Background(), "/data", nil); err == nil || !strings.Contains(err.Error(), "no token") {
+		t.Errorf("err = %v, want a no-token error", err)
+	}
+}

@@ -199,7 +199,7 @@ func TestGetSales_errorStopsFetch(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 		return []byte(`{}`), nil
 	})
-	_, err := runSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-12-31"})
+	_, err := runSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-12-31", "group_by": "month"})
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("err = %v, want boom", err)
 	}
@@ -371,6 +371,64 @@ func TestGetSales_groupBy(t *testing.T) {
 				t.Errorf("rows\n got %v\nwant %v", rows, tc.rows)
 			}
 		})
+	}
+}
+
+func TestGetSales_emptyPageAsArray(t *testing.T) {
+	client := salesMock(t, func(url.Values) ([]byte, error) { return []byte(`[]`), nil })
+	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-03", "group_by": "day"})
+	if got["tickets"] != 0.0 {
+		t.Errorf("tickets = %v, want 0", got["tickets"])
+	}
+}
+
+// A sale opened before midnight and closed after it belongs to the day /sales
+// returned it for, its creation day.
+func TestGetSales_groupByUsesCreationDay(t *testing.T) {
+	client := salesMock(t, func(url.Values) ([]byte, error) { return fixture(t, "sales"), nil })
+	got := mustSales(t, client, map[string]any{"t1": "2026-05-27", "t2": "2026-05-27", "group_by": "day"})
+	rows := got["rows"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["day"] != "2026-05-27" {
+		t.Errorf("rows = %v, want one row for 2026-05-27", rows)
+	}
+}
+
+func TestGetSales_canceledOnlySaleIsNoTicket(t *testing.T) {
+	s := sale(1, "2026-05-01T12:00:00-04:00")
+	s["additions"] = []any{map[string]any{"productId": 31, "count": 1.0, "price": 7000.0, "canceled": true}}
+	client := salesMock(t, func(url.Values) ([]byte, error) { return salesJSON(s), nil })
+	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "group_by": "day"})
+	if got["tickets"] != 0.0 {
+		t.Errorf("tickets = %v, want 0", got["tickets"])
+	}
+}
+
+func TestGetSales_rangeCaps(t *testing.T) {
+	client := salesMock(t, func(url.Values) ([]byte, error) { return []byte(`{}`), nil })
+	for _, p := range []map[string]any{
+		{"t1": "2026-01-01", "t2": "2026-02-01"},
+		{"t1": "2026-01-01", "t2": "2026-02-01", "full": true},
+		{"t1": "2023-01-01", "t2": "2026-12-31", "group_by": "month"},
+	} {
+		if _, err := runSales(t, client, p); err == nil || !strings.Contains(err.Error(), "too many") {
+			t.Errorf("params %v: err = %v, want a range error", p, err)
+		}
+	}
+	if _, err := runSales(t, client, map[string]any{"t1": "2026-01-01", "t2": "2026-01-31"}); err != nil {
+		t.Errorf("31 days of tickets: %v", err)
+	}
+}
+
+func TestGetSales_productFilterFailsWithoutCatalog(t *testing.T) {
+	client := &mockClient{getFunc: func(_ context.Context, path string, _ url.Values) ([]byte, error) {
+		if path == "/products" {
+			return nil, errors.New("catalog down")
+		}
+		return salesJSON(sale(1, "2026-05-01T12:00:00-04:00", line(31, 1, 7000))), nil
+	}}
+	_, err := runSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "product": "tacos"})
+	if err == nil || !strings.Contains(err.Error(), "catalog down") {
+		t.Errorf("err = %v, want the catalog error", err)
 	}
 }
 

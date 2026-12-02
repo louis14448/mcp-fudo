@@ -5,7 +5,7 @@ fudo:
 
 http:
   timeout_seconds: 30
-  max_retries: 3            # retries after HTTP 429 (rate limit)
+  max_retries: 3            # retries after HTTP 429 (rate limit); 0 = default 3
   retry_budget_seconds: 120 # total wait allowed for those retries, per call
 
 agent:
