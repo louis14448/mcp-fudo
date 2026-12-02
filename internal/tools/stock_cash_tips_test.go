@@ -105,30 +105,29 @@ func withNow(t *testing.T, now time.Time) {
 }
 
 func TestGetCashCounts_dateRange(t *testing.T) {
-	// The fixture holds one cash count created 2026-05-27T12:24:47-04:00.
 	cases := []struct {
 		name   string
 		now    time.Time
 		params map[string]any
-		kept   bool
+		t1, t2 string
 	}{
-		{"default window includes recent", time.Date(2026, 6, 10, 2, 0, 0, 0, time.UTC), map[string]any{}, true},
-		{"default window excludes older than 30 days", time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC), map[string]any{}, false},
-		{"default window keeps day 30", time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC), map[string]any{}, true},
-		{"explicit range", time.Time{}, map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"}, true},
-		{"t1 after count", time.Time{}, map[string]any{"t1": "2026-05-28", "t2": "2026-05-30"}, false},
-		{"t2 excluded day", time.Time{}, map[string]any{"t1": "2026-05-20", "t2": "2026-05-27"}, false},
-		{"only t1", time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC), map[string]any{"t1": "2026-05-01"}, true},
-		{"only t2", time.Time{}, map[string]any{"t2": "2026-06-20"}, true},
+		// 2026-06-10T02:00Z is still 2026-06-09 in Santiago (UTC-4 convention).
+		{"default last 30 days", time.Date(2026, 6, 10, 2, 0, 0, 0, time.UTC), map[string]any{}, "2026-05-11", "2026-06-10"},
+		{"explicit range", time.Time{}, map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"}, "2026-05-27", "2026-05-28"},
+		{"only t1", time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC), map[string]any{"t1": "2026-05-01"}, "2026-05-01", "2026-09-02"},
+		{"only t2", time.Time{}, map[string]any{"t2": "2026-06-20"}, "2026-05-21", "2026-06-20"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			withNow(t, tc.now)
 			client := newFixtureClient(t, nil)
 			out := callTool(t, allDefs(client), "get_cash_counts", tc.params)
-			kept := out != "[]"
-			if kept != tc.kept {
-				t.Errorf("kept = %v, want %v (output %s)", kept, tc.kept, out)
+			p := client.params["/cash_counts"]
+			if p.Get("t1") != tc.t1+"T04:00:00.000Z" || p.Get("t2") != tc.t2+"T04:00:00.000Z" || p.Get("dateType") != "d" {
+				t.Errorf("params = %v, want t1=%s t2=%s dateType=d", p, tc.t1, tc.t2)
+			}
+			if !strings.HasPrefix(out, `[{"cashRegisterId":3,`) {
+				t.Errorf("output = %s", out)
 			}
 		})
 	}
@@ -137,8 +136,10 @@ func TestGetCashCounts_dateRange(t *testing.T) {
 func TestGetCashCounts_invalidDate(t *testing.T) {
 	client := newFixtureClient(t, nil)
 	def := findDef(allDefs(client), "get_cash_counts")
-	if _, err := def.Handler(context.Background(), map[string]any{"t1": "27/05/2026"}); err == nil {
-		t.Error("expected error for invalid t1")
+	for _, params := range []map[string]any{{"t1": "27/05/2026"}, {"t2": "2026-13-01"}} {
+		if _, err := def.Handler(context.Background(), params); err == nil {
+			t.Errorf("expected error for %v", params)
+		}
 	}
 	if client.callCount("/cash_counts") != 0 {
 		t.Error("FUDO called despite invalid date")
@@ -148,7 +149,7 @@ func TestGetCashCounts_invalidDate(t *testing.T) {
 func TestGetCashCounts_dropsNulls(t *testing.T) {
 	withNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
 	out := callTool(t, allDefs(newFixtureClient(t, nil)), "get_cash_counts", map[string]any{})
-	for _, null := range []string{"null", `"comment"`, `"canceled"`} {
+	for _, null := range []string{"null", `"comment"`, `"canceled"`, `"cashMovement"`} {
 		if strings.Contains(out, null) {
 			t.Errorf("output contains %s: %s", null, out)
 		}
