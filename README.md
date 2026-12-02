@@ -28,7 +28,7 @@ FudoClient (HTTP + JWT)
 
 | Tool | Description |
 |------|-------------|
-| `get_sales` | Full tickets with order lines, payments, and delivery data. |
+| `get_sales` | Compact tickets: type, total, payments with names, lines as product/count/price. `product` filters by name (case-insensitive substring), `limit` caps the tickets, `full=true` returns raw FUDO tickets. With `group_by` (`product`, `day`, `week`, `month`, `product,day`, `product,week`, `product,month`) it returns totals (quantity, amount, tickets) instead, fine over long periods. |
 | `get_stock_movements` | Stock movements with product/ingredient names and `saleId`. `summary=true` returns totals per product or ingredient. |
 | `get_tips` | Tips: id, amount, payment type name, date, `saleId`. |
 | `get_expenses` | Auto-paginated expenses (50/page). |
@@ -113,6 +113,11 @@ Enter your question (Ctrl+D to quit):
 ## Implementation notes
 
 **JWT auth** — obtained via `POST /authenticate`, stored in memory only, automatically refreshed on 401.
+Concurrent first calls share one login.
+
+**Rate limit** — every FUDO call is retried after HTTP 429 with backoff (5 s, 15 s, 30 s, 60 s, or `Retry-After` when longer), at most `http.max_retries` times and within `http.retry_budget_seconds` of total waiting per call.
+
+**Sales fetch** — `get_sales` splits the range into Santiago days and fetches 3 days at a time, each day page by page (30 sales per page). Aggregation streams the pages, so 24 months in one call stays light.
 
 **Santiago timezone and date ranges** — dated tools take `t1` and `t2` as `YYYY-MM-DD`, both inclusive. They are converted to the UTC start of the day in `America/Santiago` (daylight saving aware: `T04:00:00.000Z` in winter, `T03:00:00.000Z` in summer); `t2` becomes the start of the day after it. The tz database is embedded with `time/tzdata`, so the binary needs no system zone files.
 

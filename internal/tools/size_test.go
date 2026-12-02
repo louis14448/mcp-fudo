@@ -17,6 +17,7 @@ func TestOutputSize(t *testing.T) {
 		params        map[string]any
 		minCut        float64 // required reduction, 0 = measured only
 	}{
+		{"get_sales", "sales", map[string]any{"t1": "2026-05-27", "t2": "2026-05-27"}, 0.80},
 		{"get_stock_movements", "stock_movements", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"}, 0.70},
 		{"get_tips", "tips", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"}, 0.70},
 		{"get_cash_counts", "cash_counts", map[string]any{}, 0},
