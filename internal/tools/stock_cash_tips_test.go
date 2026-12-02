@@ -86,7 +86,7 @@ func TestGetCashMovements(t *testing.T) {
 			return []byte(`{}`), nil
 		},
 	}
-	defs := cashDefs(mock)
+	defs := cashDefs(mock, NewCatalog(mock, time.Hour))
 	def := findDef(defs, "get_cash_movements")
 	if def == nil {
 		t.Fatal("get_cash_movements not found")
@@ -126,7 +126,7 @@ func TestGetCashCounts_dateRange(t *testing.T) {
 			if p.Get("t1") != tc.t1+"T04:00:00.000Z" || p.Get("t2") != tc.t2+"T04:00:00.000Z" || p.Get("dateType") != "d" {
 				t.Errorf("params = %v, want t1=%s t2=%s dateType=d", p, tc.t1, tc.t2)
 			}
-			if !strings.HasPrefix(out, `[{"cashRegisterId":3,`) {
+			if !strings.HasPrefix(out, `[{"cashRegisterId":3,`) && !strings.HasPrefix(out, `[{"cashRegister":`) {
 				t.Errorf("output = %s", out)
 			}
 		})
@@ -153,6 +153,29 @@ func TestGetCashCounts_dropsNulls(t *testing.T) {
 		if strings.Contains(out, null) {
 			t.Errorf("output contains %s: %s", null, out)
 		}
+	}
+}
+
+func TestGetCashCounts_lean(t *testing.T) {
+	withNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+	client := newFixtureClient(t, map[string][]byte{
+		"/cash_registers": []byte(`{"3":{"id":3,"name":"Servicio","active":true}}`),
+	})
+	defs := allDefs(client)
+	out := callTool(t, defs, "get_cash_counts", map[string]any{})
+	want := `[{"cashRegister":"Servicio","closedAt":"2026-05-27T22:33:12-04:00","fiscalIncome":0,"id":4275,"income":666812,"incomeDetail":{"Efectivo":{"payments":4200,"tip":1400}},"init":42450,"leftoverDetail":{"Efectivo":48050,"FudoPagos":0,"Nota crédito / robo":32890,"Tarjeta":628322},"openedAt":"2026-05-27T12:24:31-04:00","realLeftover":709262}]`
+	if out != want {
+		t.Errorf("output =\n%s\nwant\n%s", out, want)
+	}
+	if raw := callTool(t, defs, "get_cash_counts", map[string]any{"full": "true"}); raw != string(fixture(t, "cash_counts")) {
+		t.Errorf("full=true did not return the raw response: %s", raw)
+	}
+}
+
+func TestByPaymentTypeName_keepsIDOnCollision(t *testing.T) {
+	got := byPaymentTypeName(map[string]any{"1": 1.0, "25": 2.0}, map[string]string{"1": "Efectivo", "25": "Efectivo"})
+	if len(got) != 2 || got["Efectivo"] != 1.0 || got["25"] != 2.0 {
+		t.Errorf("byPaymentTypeName = %v", got)
 	}
 }
 
