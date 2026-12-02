@@ -92,6 +92,7 @@ func callTool(t *testing.T, defs []Definition, name string, params map[string]an
 func allDefs(client *fixtureClient) []Definition {
 	cat := NewCatalog(client, time.Hour)
 	var defs []Definition
+	defs = append(defs, salesDefs(client, cat)...)
 	defs = append(defs, stockDefs(client, cat)...)
 	defs = append(defs, cashDefs(client, cat)...)
 	defs = append(defs, tipsDefs(client, cat)...)

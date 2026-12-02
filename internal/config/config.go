@@ -21,7 +21,10 @@ type FudoConfig struct {
 
 type HTTPConfig struct {
 	TimeoutSeconds int `yaml:"timeout_seconds"`
-	MaxRetries     int `yaml:"max_retries"`
+	// MaxRetries is how many times a FUDO call is retried after HTTP 429.
+	MaxRetries int `yaml:"max_retries"`
+	// RetryBudgetSeconds caps the total wait between those retries per call.
+	RetryBudgetSeconds int `yaml:"retry_budget_seconds"`
 }
 
 type AgentConfig struct {
