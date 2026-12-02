@@ -108,6 +108,7 @@ func TestClient_Post(t *testing.T) {
 // and returns at once.
 func recordSleep(c *Client) *[]time.Duration {
 	var waits []time.Duration
+	c.jitter = func(d time.Duration) time.Duration { return d }
 	c.sleep = func(_ context.Context, d time.Duration) error {
 		waits = append(waits, d)
 		return nil
@@ -288,6 +289,7 @@ func TestClient_loginRateLimitIsRetried(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/authenticate" {
 			if auths.Add(1) == 1 {
+				w.Header().Set("Retry-After", "40")
 				w.WriteHeader(http.StatusTooManyRequests)
 				return
 			}
@@ -299,11 +301,22 @@ func TestClient_loginRateLimitIsRetried(t *testing.T) {
 	defer srv.Close()
 
 	c := New(srv.URL, "user", "pass", 5*time.Second)
-	recordSleep(c)
+	waits := recordSleep(c)
 	if _, err := c.Get(context.Background(), "/data", nil); err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
 	if auths.Load() != 2 {
 		t.Errorf("authentications = %d, want 2", auths.Load())
+	}
+	if fmt.Sprint(*waits) != "[40s]" {
+		t.Errorf("waits = %v, want the login Retry-After [40s]", *waits)
+	}
+}
+
+func TestAddJitter(t *testing.T) {
+	for i := 0; i < 100; i++ {
+		if d := addJitter(10 * time.Second); d < 10*time.Second || d > 11*time.Second {
+			t.Fatalf("addJitter(10s) = %s, want 10s..11s", d)
+		}
 	}
 }

@@ -221,7 +221,7 @@ func fetchSalesDay(ctx context.Context, client fudo.FudoClient, day time.Time, k
 			return nil
 		}
 	}
-	return nil
+	return fmt.Errorf("/sales %s: still full after %d pages, stopped so the result is not silently truncated", day.Format("2006-01-02"), maxSalesPages)
 }
 
 // salesQuery holds the parsed get_sales arguments.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +21,13 @@ var (
 	ErrNotFound     = errors.New("fudo: not found")
 	ErrRateLimit    = errors.New("fudo: rate limit")
 )
+
+// RateLimitError is an HTTP 429 from FUDO. After is the Retry-After delay,
+// 0 when FUDO sent none. It matches errors.Is(err, ErrRateLimit).
+type RateLimitError struct{ After time.Duration }
+
+func (e *RateLimitError) Error() string        { return ErrRateLimit.Error() }
+func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimit }
 
 type FudoClient interface {
 	Get(ctx context.Context, path string, params url.Values) ([]byte, error)
@@ -45,6 +53,7 @@ type Client struct {
 	maxRetries  int
 	retryBudget time.Duration
 	sleep       func(ctx context.Context, d time.Duration) error
+	jitter      func(d time.Duration) time.Duration
 
 	mu       sync.Mutex // guards token and inflight
 	token    string
@@ -91,6 +100,7 @@ func New(baseURL, login, password string, timeout time.Duration, opts ...Option)
 		maxRetries:  DefaultMaxRetries,
 		retryBudget: DefaultRetryBudget,
 		sleep:       sleepCtx,
+		jitter:      addJitter,
 	}
 	for _, o := range opts {
 		o(c)
@@ -128,7 +138,7 @@ func (c *Client) authenticate(ctx context.Context) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return "", ErrRateLimit // retried by doWithRetry like any 429
+		return "", &RateLimitError{After: retryAfter(resp.Header.Get("Retry-After"))} // retried by doWithRetry
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("fudo: authenticate returned %d", resp.StatusCode)
@@ -159,14 +169,16 @@ func (c *Client) Post(ctx context.Context, path string, body any) ([]byte, error
 func (c *Client) doWithRetry(ctx context.Context, method, path string, params url.Values, body any) ([]byte, error) {
 	var waited time.Duration
 	for attempt := 0; ; attempt++ {
-		data, hint, err := c.do(ctx, method, path, params, body, "", true)
+		data, err := c.do(ctx, method, path, params, body, "", true)
 		if !errors.Is(err, ErrRateLimit) || attempt >= c.maxRetries {
 			return data, err
 		}
 		wait := rateLimitBackoff[min(attempt, len(rateLimitBackoff)-1)]
-		if hint > wait {
-			wait = hint
+		var rl *RateLimitError
+		if errors.As(err, &rl) && rl.After > wait {
+			wait = rl.After
 		}
+		wait = c.jitter(wait)
 		if waited+wait > c.retryBudget {
 			return nil, fmt.Errorf("%w: retry budget %s exhausted after %d attempts", ErrRateLimit, c.retryBudget, attempt+1)
 		}
@@ -227,11 +239,11 @@ func (c *Client) runAuth(ctx context.Context, call *authCall) {
 
 // do sends one request with the cached token, unless that token is stale
 // (rejected before). On 401 it re-authenticates once and retries. It returns
-// ErrRateLimit on 429, with the Retry-After delay when FUDO sends one.
-func (c *Client) do(ctx context.Context, method, path string, params url.Values, body any, stale string, retryAuth bool) ([]byte, time.Duration, error) {
+// a *RateLimitError on 429, with the Retry-After delay when FUDO sends one.
+func (c *Client) do(ctx context.Context, method, path string, params url.Values, body any, stale string, retryAuth bool) ([]byte, error) {
 	token, err := c.currentToken(ctx, stale)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 
 	u := c.baseURL + path
@@ -244,14 +256,14 @@ func (c *Client) do(ctx context.Context, method, path string, params url.Values,
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		bodyReader = bytes.NewReader(b)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, u, bodyReader)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("fudo-cluster-id", "0")
@@ -265,7 +277,7 @@ func (c *Client) do(ctx context.Context, method, path string, params url.Values,
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -276,18 +288,27 @@ func (c *Client) do(ctx context.Context, method, path string, params url.Values,
 			// hold a fresh one, which currentToken then reuses.
 			return c.do(ctx, method, path, params, body, token, false)
 		}
-		return nil, 0, ErrUnauthorized
+		return nil, ErrUnauthorized
 	case http.StatusNotFound:
-		return nil, 0, ErrNotFound
+		return nil, ErrNotFound
 	case http.StatusTooManyRequests:
-		return nil, retryAfter(resp.Header.Get("Retry-After")), ErrRateLimit
+		return nil, &RateLimitError{After: retryAfter(resp.Header.Get("Retry-After"))}
 	}
 	if resp.StatusCode >= 400 {
-		return nil, 0, fmt.Errorf("fudo: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("fudo: HTTP %d", resp.StatusCode)
 	}
 
 	data, err := io.ReadAll(resp.Body)
-	return data, 0, err
+	return data, err
+}
+
+// addJitter adds up to 10% to d, so concurrent callers that hit the rate
+// limit together do not all retry at the same instant.
+func addJitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return d
+	}
+	return d + rand.N(d/10+1)
 }
 
 // retryAfter parses a Retry-After header given in seconds; other forms give 0.

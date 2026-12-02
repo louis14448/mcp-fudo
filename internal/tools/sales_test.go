@@ -534,3 +534,14 @@ func findDef(defs []Definition, name string) *Definition {
 	}
 	return nil
 }
+
+func TestGetSales_pageGuardIsAnError(t *testing.T) {
+	var page atomic.Int32
+	client := salesMock(t, func(url.Values) ([]byte, error) {
+		return salesPage(int(page.Add(1))*1000, salesPageSize), nil
+	})
+	_, err := runSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01"})
+	if err == nil || !strings.Contains(err.Error(), "truncated") {
+		t.Errorf("err = %v, want a truncation error", err)
+	}
+}
