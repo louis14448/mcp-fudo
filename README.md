@@ -115,7 +115,7 @@ Enter your question (Ctrl+D to quit):
 **JWT auth** — obtained via `POST /authenticate`, stored in memory only, automatically refreshed on 401.
 Concurrent first calls share one login.
 
-**Rate limit** — every FUDO call is retried after HTTP 429 with backoff (5 s, 15 s, 30 s, 60 s, or `Retry-After` when longer), at most `http.max_retries` times and within `http.retry_budget_seconds` of total waiting per call.
+**Rate limit** — every FUDO call is retried after HTTP 429 with backoff (5 s, 15 s, 30 s, 60 s, or `Retry-After` when longer), at most `http.max_retries` times and within `http.retry_budget_seconds` of total waiting per call (default 600 s). FUDO allows about 100 requests per 5 minutes per account, then asks to wait about 270 s.
 
 **Sales fetch** — `get_sales` splits the range into Santiago days and fetches 3 days at a time, each day page by page (30 sales per page). Aggregation streams the pages, so memory stays low over 24 months; such a call still makes thousands of requests and takes minutes.
 

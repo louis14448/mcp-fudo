@@ -37,7 +37,7 @@ type FudoClient interface {
 // Retry defaults, used when New gets no WithRetry option or a value <= 0.
 const (
 	DefaultMaxRetries  = 3
-	DefaultRetryBudget = 2 * time.Minute
+	DefaultRetryBudget = 10 * time.Minute // FUDO asks ~270 s after ~100 requests per 5 min
 )
 
 // rateLimitBackoff lists the waits before each retry after HTTP 429. Retries
@@ -180,7 +180,7 @@ func (c *Client) doWithRetry(ctx context.Context, method, path string, params ur
 		}
 		wait = c.jitter(wait)
 		if waited+wait > c.retryBudget {
-			return nil, fmt.Errorf("%w: retry budget %s exhausted after %d attempts", ErrRateLimit, c.retryBudget, attempt+1)
+			return nil, fmt.Errorf("%w: next wait %s would pass the retry budget %s after %d attempts", ErrRateLimit, wait.Round(time.Second), c.retryBudget, attempt+1)
 		}
 		if err := c.sleep(ctx, wait); err != nil {
 			return nil, err
