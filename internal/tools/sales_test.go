@@ -16,23 +16,19 @@ import (
 	"time"
 )
 
-// salesTestProducts resolves the product ids used by the sales tests.
-const salesTestProducts = `{"527":{"id":527,"name":"MENU TACOS M"},"31":{"id":31,"name":"TACOS M"},` +
-	`"19":{"id":19,"name":"TACOS XL"},"404":{"id":404,"name":"COCA COLA"}}`
+// ---- helpers -------------------------------------------------------------
 
-// salesMock serves /sales through fn and the catalog endpoints from fixtures.
-// fn must be safe for concurrent use.
-func salesMock(t *testing.T, fn func(params url.Values) ([]byte, error)) *mockClient {
+// salesMock serves /v1alpha1/sales through v1 and the legacy /sales through
+// legacy. Both must be safe for concurrent use; nil fails the test.
+func salesMock(t *testing.T, v1, legacy func(params url.Values) ([]byte, error)) *mockClient {
 	t.Helper()
 	return &mockClient{
 		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
-			switch path {
-			case "/sales":
-				return fn(params)
-			case "/products":
-				return []byte(salesTestProducts), nil
-			case "/payment_types":
-				return fixture(t, "payment_types"), nil
+			switch {
+			case path == "/v1alpha1/sales" && v1 != nil:
+				return v1(params)
+			case path == "/sales" && legacy != nil:
+				return legacy(params)
 			}
 			t.Errorf("unexpected path %q", path)
 			return nil, errors.New("unexpected path")
@@ -40,10 +36,27 @@ func salesMock(t *testing.T, fn func(params url.Values) ([]byte, error)) *mockCl
 	}
 }
 
+func legacyMock(t *testing.T, fn func(params url.Values) ([]byte, error)) *mockClient {
+	return salesMock(t, nil, fn)
+}
+
+func v1Mock(t *testing.T, fn func(params url.Values) ([]byte, error)) *mockClient {
+	return salesMock(t, fn, nil)
+}
+
+// v1Pages serves the given sales 500 per page, like /v1alpha1/sales.
+func v1Pages(sales ...tSale) func(url.Values) ([]byte, error) {
+	return func(p url.Values) ([]byte, error) {
+		page, _ := strconv.Atoi(p.Get("page[number]"))
+		from := min((page-1)*v1PageSize, len(sales))
+		to := min(from+v1PageSize, len(sales))
+		return v1Doc(sales[from:to]...), nil
+	}
+}
+
 func runSales(t *testing.T, client *mockClient, params map[string]any) (string, error) {
 	t.Helper()
-	def := findDef(salesDefs(client, NewCatalog(client, time.Hour)), "get_sales")
-	return def.Handler(context.Background(), params)
+	return findDef(salesDefs(client), "get_sales").Handler(context.Background(), params)
 }
 
 func mustSales(t *testing.T, client *mockClient, params map[string]any) map[string]any {
@@ -59,36 +72,113 @@ func mustSales(t *testing.T, client *mockClient, params map[string]any) map[stri
 	return got
 }
 
-// line builds a sale line; combo items are {productId, count}.
-func line(productID int, count, price float64, combo ...[2]float64) map[string]any {
-	l := map[string]any{"productId": productID, "count": count, "price": price, "canceled": nil}
-	var items []any
-	for _, c := range combo {
-		items = append(items, map[string]any{"productId": int(c[0]), "count": c[1], "price": 0.0})
-	}
-	l["comboAdditions"] = items
-	return l
+// tSale, tLine and tPay describe a /v1alpha1 sale for v1Doc.
+type tSale struct {
+	id       int
+	created  string // RFC3339
+	state    string // "" = CLOSED
+	saleType string // "" = EAT-IN
+	lines    []tLine
+	payments []tPay
 }
 
-func sale(id int, closedAt string, lines ...map[string]any) map[string]any {
-	var adds []any
-	var total float64
-	for _, l := range lines {
-		adds = append(adds, l)
-		total += l["count"].(float64) * l["price"].(float64)
-	}
-	return map[string]any{
-		"id": id, "closedAt": closedAt, "saleTypeId": 1, "saleStateId": 3, "additions": adds,
-		"payments": []any{map[string]any{"paymentTypeId": 1, "amount": total, "canceled": nil}},
-	}
+type tLine struct {
+	pid      int
+	name     string // "" = product not included
+	qty      float64
+	price    float64
+	canceled bool
+	subs     []tLine
 }
 
-func salesJSON(sales ...map[string]any) []byte {
-	m := map[string]any{}
+type tPay struct {
+	method   int
+	name     string // "" = payment method not included
+	amount   float64
+	canceled bool
+}
+
+func ln(pid int, name string, qty, price float64, subs ...tLine) tLine {
+	return tLine{pid: pid, name: name, qty: qty, price: price, subs: subs}
+}
+
+// v1Doc builds a /v1alpha1/sales JSON:API page.
+func v1Doc(sales ...tSale) []byte {
+	type ref = map[string]any
+	data := []any{}
+	var included []any
+	seen := map[string]bool{}
+	include := func(typ, id string, attrs, rels map[string]any) {
+		if seen[typ+id] {
+			return
+		}
+		seen[typ+id] = true
+		r := map[string]any{"type": typ, "id": id, "attributes": attrs}
+		if rels != nil {
+			r["relationships"] = rels
+		}
+		included = append(included, r)
+	}
+	next := 0
+	newID := func() string { next++; return strconv.Itoa(next) }
+	canceledAt := func(c bool) any {
+		if c {
+			return "2026-01-01T00:00:00Z"
+		}
+		return nil
+	}
+	var lineRes func(typ string, l tLine) ref
+	lineRes = func(typ string, l tLine) ref {
+		id := newID()
+		rels := map[string]any{"product": map[string]any{"data": ref{"type": "Product", "id": strconv.Itoa(l.pid)}}}
+		if typ == "Item" {
+			var subRefs []any
+			for _, s := range l.subs {
+				subRefs = append(subRefs, lineRes("Subitem", s))
+			}
+			rels["subitems"] = map[string]any{"data": subRefs}
+		}
+		if l.name != "" {
+			include("Product", strconv.Itoa(l.pid), map[string]any{"name": l.name}, nil)
+		}
+		include(typ, id, map[string]any{"quantity": l.qty, "price": l.price, "canceled": canceledAt(l.canceled)}, rels)
+		return ref{"type": typ, "id": id}
+	}
 	for _, s := range sales {
-		m[strconv.Itoa(s["id"].(int))] = s
+		state, typ := s.state, s.saleType
+		if state == "" {
+			state = "CLOSED"
+		}
+		if typ == "" {
+			typ = "EAT-IN"
+		}
+		var items, pays []any
+		var total float64
+		for _, l := range s.lines {
+			items = append(items, lineRes("Item", l))
+			if !l.canceled {
+				total += l.qty * l.price
+			}
+		}
+		for _, p := range s.payments {
+			id := newID()
+			include("Payment", id, map[string]any{"amount": p.amount, "canceled": canceledAt(p.canceled)},
+				map[string]any{"paymentMethod": map[string]any{"data": ref{"type": "PaymentMethod", "id": strconv.Itoa(p.method)}}})
+			if p.name != "" {
+				include("PaymentMethod", strconv.Itoa(p.method), map[string]any{"name": p.name}, nil)
+			}
+			pays = append(pays, ref{"type": "Payment", "id": id})
+		}
+		data = append(data, map[string]any{
+			"type": "Sale", "id": strconv.Itoa(s.id),
+			"attributes": map[string]any{"createdAt": s.created, "closedAt": s.created, "total": total, "saleType": typ, "saleState": state},
+			"relationships": map[string]any{
+				"items": map[string]any{"data": items}, "payments": map[string]any{"data": pays},
+				"discounts": map[string]any{"data": []any{}},
+			},
+		})
 	}
-	b, _ := json.Marshal(m)
+	b, _ := json.Marshal(map[string]any{"data": data, "included": included})
 	return b
 }
 
@@ -102,156 +192,104 @@ func salesPage(startID, n int) []byte {
 	return b
 }
 
-func TestGetSales_fetchesEachSantiagoDay(t *testing.T) {
-	var mu sync.Mutex
-	var ranges []string
-	client := salesMock(t, func(p url.Values) ([]byte, error) {
-		mu.Lock()
-		ranges = append(ranges, p.Get("t1")+" "+p.Get("t2")+" "+p.Get("page")+" "+p.Get("dc"))
-		mu.Unlock()
-		return []byte(`{}`), nil
-	})
+// ---- compact tickets and totals (/v1alpha1/sales) ------------------------
+
+func TestGetSales_v1QueryParams(t *testing.T) {
+	var got url.Values
+	client := v1Mock(t, func(p url.Values) ([]byte, error) { got = p; return v1Doc(), nil })
 	// 2026-04-05: Santiago leaves summer time (UTC-3 -> UTC-4) that night.
 	mustSales(t, client, map[string]any{"t1": "2026-04-04", "t2": "2026-04-05"})
-	sort.Strings(ranges)
-	want := []string{
-		"2026-04-04T03:00:00.000Z 2026-04-05T04:00:00.000Z 1 0",
-		"2026-04-05T04:00:00.000Z 2026-04-06T04:00:00.000Z 1 0",
+	want := map[string]string{
+		"filter[createdAt]": "and(gte.2026-04-04T03:00:00Z,lte.2026-04-06T03:59:59Z)",
+		"page[size]":        "500",
+		"page[number]":      "1",
+		"sort":              "id",
+		"fields[product]":   "name",
 	}
-	if !reflect.DeepEqual(ranges, want) {
-		t.Errorf("ranges = %q, want %q", ranges, want)
+	for k, v := range want {
+		if got.Get(k) != v {
+			t.Errorf("%s = %q, want %q", k, got.Get(k), v)
+		}
+	}
+	if !strings.Contains(got.Get("include"), "items.subitems.product") {
+		t.Errorf("include = %q", got.Get("include"))
 	}
 }
 
-func TestGetSales_followsPagination(t *testing.T) {
+func TestGetSales_v1Pagination(t *testing.T) {
+	var sales []tSale
+	for i := 0; i < v1PageSize+3; i++ {
+		sales = append(sales, tSale{id: 1000 + i, created: "2026-05-01T15:00:00Z"})
+	}
 	var mu sync.Mutex
 	var pages []string
-	client := salesMock(t, func(p url.Values) ([]byte, error) {
+	serve := v1Pages(sales...)
+	client := v1Mock(t, func(p url.Values) ([]byte, error) {
 		mu.Lock()
-		pages = append(pages, p.Get("page"))
+		pages = append(pages, p.Get("page[number]"))
 		mu.Unlock()
-		switch p.Get("page") {
-		case "1":
-			return salesPage(1000, salesPageSize), nil
-		case "2":
-			return salesPage(2000, salesPageSize), nil
-		case "3":
-			return salesPage(3000, 5), nil
-		}
-		return nil, fmt.Errorf("unexpected page %q", p.Get("page"))
+		return serve(p)
 	})
-	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01"})
-	if got["total"] != float64(2*salesPageSize+5) {
-		t.Errorf("total = %v, want %d", got["total"], 2*salesPageSize+5)
+	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "limit": 1.0})
+	if got["total"] != float64(v1PageSize+3) || len(got["sales"].([]any)) != 1 {
+		t.Errorf("total = %v, sales = %d, want %d and 1", got["total"], len(got["sales"].([]any)), v1PageSize+3)
 	}
-	if strings.Join(pages, ",") != "1,2,3" {
-		t.Errorf("pages requested = %v, want 1,2,3", pages)
+	if strings.Join(pages, ",") != "1,2" {
+		t.Errorf("pages = %v, want 1,2", pages)
 	}
 }
 
-func TestGetSales_stopsWhenPageRepeats(t *testing.T) {
-	var calls atomic.Int32
-	client := salesMock(t, func(url.Values) ([]byte, error) {
-		calls.Add(1)
-		return salesPage(1000, salesPageSize), nil
-	})
-	mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01"})
-	if calls.Load() != 2 {
-		t.Errorf("calls = %d, want 2 (stop when a page brings no new sale)", calls.Load())
+func TestGetSales_v1PageGuardIsAnError(t *testing.T) {
+	old := maxV1Pages
+	maxV1Pages = 2
+	defer func() { maxV1Pages = old }()
+	var sales []tSale
+	for i := 0; i < 3*v1PageSize; i++ {
+		sales = append(sales, tSale{id: i + 1, created: "2026-05-01T15:00:00Z"})
 	}
-}
-
-func TestGetSales_deduplicatesAcrossDays(t *testing.T) {
-	client := salesMock(t, func(url.Values) ([]byte, error) { return salesPage(1000, 2), nil })
-	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-07"})
-	if got["total"] != 2.0 {
-		t.Errorf("total = %v, want 2", got["total"])
-	}
-}
-
-func TestGetSales_boundedConcurrency(t *testing.T) {
-	var inFlight, peak atomic.Int32
-	client := salesMock(t, func(url.Values) ([]byte, error) {
-		n := inFlight.Add(1)
-		for {
-			p := peak.Load()
-			if n <= p || peak.CompareAndSwap(p, n) {
-				break
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-		inFlight.Add(-1)
-		return []byte(`{}`), nil
-	})
-	mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-14"})
-	if p := peak.Load(); p < 2 || int(p) > salesConcurrency {
-		t.Errorf("peak concurrent requests = %d, want 2..%d", p, salesConcurrency)
-	}
-}
-
-func TestGetSales_errorStopsFetch(t *testing.T) {
-	var calls atomic.Int32
-	client := salesMock(t, func(p url.Values) ([]byte, error) {
-		calls.Add(1)
-		if strings.HasPrefix(p.Get("t1"), "2026-05-02") {
-			return nil, errors.New("boom")
-		}
-		time.Sleep(5 * time.Millisecond)
-		return []byte(`{}`), nil
-	})
-	_, err := runSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-12-31", "group_by": "month"})
-	if err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Fatalf("err = %v, want boom", err)
-	}
-	if calls.Load() > 20 {
-		t.Errorf("calls = %d, want the fetch to stop soon after the error", calls.Load())
+	_, err := runSales(t, v1Mock(t, v1Pages(sales...)), map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "group_by": "day"})
+	if err == nil || !strings.Contains(err.Error(), "truncated") {
+		t.Errorf("err = %v, want a truncation error", err)
 	}
 }
 
 func TestGetSales_leanShape(t *testing.T) {
-	client := salesMock(t, func(url.Values) ([]byte, error) { return fixture(t, "sales"), nil })
-	out, err := runSales(t, client, map[string]any{"t1": "2026-05-27", "t2": "2026-05-27"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"sales":[{"closedAt":"2026-05-28T00:12:43-04:00","discount":9990,"id":151842,` +
-		`"lines":[{"combo":[{"count":1,"product":"TACOS M"}],"count":1,"price":9990,"product":"MENU TACOS M"}],` +
-		`"origin":"uber_eats","payments":[{"amount":9990,"type":"Online ubereats"}],"total":9990,"type":"Delivery"}],"total":1}`
+	client := newFixtureClient(t, nil)
+	out := callTool(t, salesDefs(client), "get_sales", map[string]any{"t1": "2026-11-26", "t2": "2026-11-26"})
+	want := `{"sales":[{"closedAt":"2026-11-27T00:17:04-03:00","id":161630,` +
+		`"lines":[{"count":1,"price":16900,"product":"LA PASSION XXL","sub":[{"count":1,"product":"MOUTARDE DE DIJON"},{"count":1,"price":500,"product":"EXTRA CHEDDAR"}]}],` +
+		`"payments":[{"amount":16900,"type":"Online ubereats"}],"total":16900,"type":"Delivery"}],"total":1}`
 	if out != want {
 		t.Errorf("lean output\n got %s\nwant %s", out, want)
 	}
 }
 
 func TestGetSales_leanDropsCanceledAndKeepsUnknownIDs(t *testing.T) {
-	s := sale(7, "2026-05-01T13:00:00-04:00", line(31, 2, 5000), line(999, 1, 100))
-	s["additions"] = append(s["additions"].([]any), map[string]any{"productId": 19, "count": 1.0, "price": 8000.0, "canceled": "2026-05-01T13:01:00-04:00"})
-	s["payments"] = append(s["payments"].([]any), map[string]any{"paymentTypeId": 4, "amount": 50.0, "canceled": true})
-	s["saleTypeId"] = 9
-	s["saleStateId"] = 2
-	client := salesMock(t, func(url.Values) ([]byte, error) { return salesJSON(s), nil })
-	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01"})
+	s := tSale{id: 7, created: "2026-05-01T17:00:00Z", state: "OPEN", saleType: "PICKUP",
+		lines:    []tLine{ln(31, "TACOS M", 2, 5000), ln(999, "", 1, 100), {pid: 19, name: "TACOS XL", qty: 1, price: 8000, canceled: true}},
+		payments: []tPay{{1, "Efectivo", 10100, false}, {4, "Tarjeta", 50, true}, {8, "", 1, false}}}
+	got := mustSales(t, v1Mock(t, v1Pages(s)), map[string]any{"t1": "2026-05-01", "t2": "2026-05-01"})
 	ls := got["sales"].([]any)[0].(map[string]any)
-	if ls["total"] != 10100.0 || ls["saleTypeId"] != 9.0 || ls["saleStateId"] != 2.0 {
+	if ls["state"] != "OPEN" || ls["type"] != "PICKUP" || ls["total"] != 10100.0 {
 		t.Errorf("sale = %v", ls)
 	}
 	lines := ls["lines"].([]any)
 	if len(lines) != 2 || lines[1].(map[string]any)["productId"] != 999.0 {
 		t.Errorf("lines = %v, want 2 lines, unknown product kept as productId", lines)
 	}
-	if len(ls["payments"].([]any)) != 1 {
-		t.Errorf("payments = %v, want the canceled one dropped", ls["payments"])
+	pays := ls["payments"].([]any)
+	if len(pays) != 2 || pays[1].(map[string]any)["paymentMethodId"] != 8.0 {
+		t.Errorf("payments = %v, want canceled dropped and unknown method kept as id", pays)
 	}
 }
 
 func TestGetSales_productFilterAndLimit(t *testing.T) {
-	client := salesMock(t, func(url.Values) ([]byte, error) {
-		return salesJSON(
-			sale(1, "2026-05-01T12:00:00-04:00", line(404, 1, 1500)),
-			sale(2, "2026-05-01T12:30:00-04:00", line(31, 1, 7000), line(404, 2, 1500)),
-			sale(3, "2026-05-01T13:00:00-04:00", line(527, 1, 9990, [2]float64{31, 1})),
-			sale(4, "2026-05-01T14:00:00-04:00", line(19, 1, 9000)),
-		), nil
-	})
+	client := v1Mock(t, v1Pages(
+		tSale{id: 1, created: "2026-05-01T16:00:00Z", lines: []tLine{ln(404, "COCA COLA", 1, 1500)}},
+		tSale{id: 2, created: "2026-05-01T16:30:00Z", lines: []tLine{ln(31, "TACOS M", 1, 7000), ln(404, "COCA COLA", 2, 1500)}},
+		tSale{id: 3, created: "2026-05-01T17:00:00Z", lines: []tLine{ln(527, "MENU", 1, 9990, ln(31, "TACOS M", 1, 0))}},
+		tSale{id: 4, created: "2026-05-01T18:00:00Z", lines: []tLine{ln(19, "TACOS XL", 1, 9000)}},
+	))
 	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "product": "TACOS m", "limit": "1"})
 	if got["total"] != 2.0 {
 		t.Errorf("total = %v, want 2 (sales 2 and 3)", got["total"])
@@ -266,25 +304,8 @@ func TestGetSales_productFilterAndLimit(t *testing.T) {
 	}
 }
 
-func TestGetSales_full(t *testing.T) {
-	client := salesMock(t, func(url.Values) ([]byte, error) { return fixture(t, "sales"), nil })
-	out, err := runSales(t, client, map[string]any{"t1": "2026-05-27", "t2": "2026-05-27", "full": true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got, want any
-	json.Unmarshal([]byte(out), &got)
-	json.Unmarshal(fixture(t, "sales"), &want)
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("full output differs from the raw FUDO sales")
-	}
-	if _, err := runSales(t, client, map[string]any{"t1": "2026-05-27", "t2": "2026-05-27", "full": "true", "group_by": "day"}); err == nil {
-		t.Error("full with group_by: expected an error")
-	}
-}
-
 func TestGetSales_invalidParams(t *testing.T) {
-	client := salesMock(t, func(url.Values) ([]byte, error) { return []byte(`{}`), nil })
+	client := v1Mock(t, func(url.Values) ([]byte, error) { return v1Doc(), nil })
 	for _, p := range []map[string]any{
 		{"t1": "not-a-date", "t2": "2026-05-08"},
 		{"t1": "2026-05-08", "t2": "2026-05-01"},
@@ -292,6 +313,7 @@ func TestGetSales_invalidParams(t *testing.T) {
 		{"t1": "2026-05-01", "t2": "2026-05-08", "limit": "-1"},
 		{"t1": "2026-05-01", "t2": "2026-05-08", "limit": "ten"},
 		{"t1": "2026-05-01", "t2": "2026-05-08", "limit": 2.5},
+		{"t1": "2026-05-27", "t2": "2026-05-27", "full": "true", "group_by": "day"},
 	} {
 		if _, err := runSales(t, client, p); err == nil {
 			t.Errorf("params %v: expected an error", p)
@@ -299,22 +321,35 @@ func TestGetSales_invalidParams(t *testing.T) {
 	}
 }
 
-// aggregationSales spans two months and two weeks, with a combo.
-func aggregationClient(t *testing.T) *mockClient {
-	return salesMock(t, func(p url.Values) ([]byte, error) {
-		day := p.Get("t1")[:10]
-		switch day {
-		case "2026-05-29": // Friday; UTC date of 2026-05-29 in Santiago
-			return salesJSON(
-				sale(1, "2026-05-29T21:00:00-04:00", line(31, 2, 7000), line(404, 1, 1500)),
-				sale(2, "2026-05-29T22:00:00-04:00", line(527, 1, 9990, [2]float64{31, 1})),
-			), nil
-		case "2026-06-01": // Monday, next week and month
-			// 23:30 Santiago on 2026-06-01 is 03:30Z on 2026-06-02.
-			return salesJSON(sale(3, "2026-06-02T03:30:00Z", line(19, 1, 9000), line(31, 1, 7000))), nil
+func TestGetSales_rangeCaps(t *testing.T) {
+	client := salesMock(t,
+		func(url.Values) ([]byte, error) { return v1Doc(), nil },
+		func(url.Values) ([]byte, error) { return []byte(`{}`), nil })
+	for _, p := range []map[string]any{
+		{"t1": "2026-01-01", "t2": "2026-02-01"},
+		{"t1": "2026-01-01", "t2": "2026-02-01", "full": true},
+		{"t1": "2023-01-01", "t2": "2026-12-31", "group_by": "month"},
+	} {
+		if _, err := runSales(t, client, p); err == nil || !strings.Contains(err.Error(), "too many") {
+			t.Errorf("params %v: err = %v, want a range error", p, err)
 		}
-		return []byte(`{}`), nil
-	})
+	}
+	if _, err := runSales(t, client, map[string]any{"t1": "2026-01-01", "t2": "2026-01-31"}); err != nil {
+		t.Errorf("31 days of tickets: %v", err)
+	}
+}
+
+// aggregationClient spans two months and two weeks, with a subitem, an open
+// sale and a canceled line.
+func aggregationClient(t *testing.T) *mockClient {
+	return v1Mock(t, v1Pages(
+		tSale{id: 1, created: "2026-05-29T21:00:00-04:00", lines: []tLine{ln(31, "TACOS M", 2, 7000), ln(404, "COCA COLA", 1, 1500)}},
+		tSale{id: 2, created: "2026-05-29T22:00:00-04:00", lines: []tLine{ln(527, "MENU TACOS M", 1, 9990, ln(31, "TACOS M", 1, 0))}},
+		// 23:30 Santiago on Monday 2026-06-01 is 03:30Z on 2026-06-02.
+		tSale{id: 3, created: "2026-06-02T03:30:00Z", lines: []tLine{ln(19, "TACOS XL", 1, 9000), ln(31, "TACOS M", 1, 7000),
+			{pid: 31, name: "TACOS M", qty: 5, price: 7000, canceled: true}}},
+		tSale{id: 4, created: "2026-06-01T15:00:00Z", state: "OPEN", lines: []tLine{ln(31, "TACOS M", 9, 7000)}},
+	))
 }
 
 func TestGetSales_groupBy(t *testing.T) {
@@ -325,7 +360,7 @@ func TestGetSales_groupBy(t *testing.T) {
 		rows             []row
 	}{
 		{"product", "", 3, []row{
-			{"product": "TACOS M", "quantity": 3.0, "comboQuantity": 1.0, "amount": 21000.0, "tickets": 3.0},
+			{"product": "TACOS M", "quantity": 3.0, "subQuantity": 1.0, "amount": 21000.0, "tickets": 3.0},
 			{"product": "MENU TACOS M", "quantity": 1.0, "amount": 9990.0, "tickets": 1.0},
 			{"product": "TACOS XL", "quantity": 1.0, "amount": 9000.0, "tickets": 1.0},
 			{"product": "COCA COLA", "quantity": 1.0, "amount": 1500.0, "tickets": 1.0},
@@ -339,12 +374,12 @@ func TestGetSales_groupBy(t *testing.T) {
 			{"week": "2026-06-01", "quantity": 2.0, "amount": 16000.0, "tickets": 1.0},
 		}},
 		{"month", "tacos", 3, []row{
-			{"month": "2026-05", "quantity": 3.0, "comboQuantity": 1.0, "amount": 23990.0, "tickets": 2.0},
+			{"month": "2026-05", "quantity": 3.0, "subQuantity": 1.0, "amount": 23990.0, "tickets": 2.0},
 			{"month": "2026-06", "quantity": 2.0, "amount": 16000.0, "tickets": 1.0},
 		}},
 		{"product,month", "tacos ", 3, []row{
 			{"product": "MENU TACOS M", "month": "2026-05", "quantity": 1.0, "amount": 9990.0, "tickets": 1.0},
-			{"product": "TACOS M", "month": "2026-05", "quantity": 2.0, "comboQuantity": 1.0, "amount": 14000.0, "tickets": 2.0},
+			{"product": "TACOS M", "month": "2026-05", "quantity": 2.0, "subQuantity": 1.0, "amount": 14000.0, "tickets": 2.0},
 			{"product": "TACOS M", "month": "2026-06", "quantity": 1.0, "amount": 7000.0, "tickets": 1.0},
 			{"product": "TACOS XL", "month": "2026-06", "quantity": 1.0, "amount": 9000.0, "tickets": 1.0},
 		}},
@@ -360,8 +395,8 @@ func TestGetSales_groupBy(t *testing.T) {
 			got := mustSales(t, aggregationClient(t), map[string]any{
 				"t1": "2026-05-29", "t2": "2026-06-01", "group_by": tc.groupBy, "product": tc.product,
 			})
-			if got["tickets"] != tc.tickets {
-				t.Errorf("tickets = %v, want %v", got["tickets"], tc.tickets)
+			if got["tickets"] != tc.tickets || got["skipped"] != 1.0 {
+				t.Errorf("tickets = %v, skipped = %v, want %v and 1 (the open sale)", got["tickets"], got["skipped"], tc.tickets)
 			}
 			var rows []row
 			for _, r := range got["rows"].([]any) {
@@ -374,64 +409,6 @@ func TestGetSales_groupBy(t *testing.T) {
 	}
 }
 
-func TestGetSales_emptyPageAsArray(t *testing.T) {
-	client := salesMock(t, func(url.Values) ([]byte, error) { return []byte(`[]`), nil })
-	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-03", "group_by": "day"})
-	if got["tickets"] != 0.0 {
-		t.Errorf("tickets = %v, want 0", got["tickets"])
-	}
-}
-
-// A sale opened before midnight and closed after it belongs to the day /sales
-// returned it for, its creation day.
-func TestGetSales_groupByUsesCreationDay(t *testing.T) {
-	client := salesMock(t, func(url.Values) ([]byte, error) { return fixture(t, "sales"), nil })
-	got := mustSales(t, client, map[string]any{"t1": "2026-05-27", "t2": "2026-05-27", "group_by": "day"})
-	rows := got["rows"].([]any)
-	if len(rows) != 1 || rows[0].(map[string]any)["day"] != "2026-05-27" {
-		t.Errorf("rows = %v, want one row for 2026-05-27", rows)
-	}
-}
-
-func TestGetSales_canceledOnlySaleIsNoTicket(t *testing.T) {
-	s := sale(1, "2026-05-01T12:00:00-04:00")
-	s["additions"] = []any{map[string]any{"productId": 31, "count": 1.0, "price": 7000.0, "canceled": true}}
-	client := salesMock(t, func(url.Values) ([]byte, error) { return salesJSON(s), nil })
-	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "group_by": "day"})
-	if got["tickets"] != 0.0 {
-		t.Errorf("tickets = %v, want 0", got["tickets"])
-	}
-}
-
-func TestGetSales_rangeCaps(t *testing.T) {
-	client := salesMock(t, func(url.Values) ([]byte, error) { return []byte(`{}`), nil })
-	for _, p := range []map[string]any{
-		{"t1": "2026-01-01", "t2": "2026-02-01"},
-		{"t1": "2026-01-01", "t2": "2026-02-01", "full": true},
-		{"t1": "2023-01-01", "t2": "2026-12-31", "group_by": "month"},
-	} {
-		if _, err := runSales(t, client, p); err == nil || !strings.Contains(err.Error(), "too many") {
-			t.Errorf("params %v: err = %v, want a range error", p, err)
-		}
-	}
-	if _, err := runSales(t, client, map[string]any{"t1": "2026-01-01", "t2": "2026-01-31"}); err != nil {
-		t.Errorf("31 days of tickets: %v", err)
-	}
-}
-
-func TestGetSales_productFilterFailsWithoutCatalog(t *testing.T) {
-	client := &mockClient{getFunc: func(_ context.Context, path string, _ url.Values) ([]byte, error) {
-		if path == "/products" {
-			return nil, errors.New("catalog down")
-		}
-		return salesJSON(sale(1, "2026-05-01T12:00:00-04:00", line(31, 1, 7000))), nil
-	}}
-	_, err := runSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "product": "tacos"})
-	if err == nil || !strings.Contains(err.Error(), "catalog down") {
-		t.Errorf("err = %v, want the catalog error", err)
-	}
-}
-
 func TestGetSales_groupByLimitKeepsTotal(t *testing.T) {
 	got := mustSales(t, aggregationClient(t), map[string]any{
 		"t1": "2026-05-29", "t2": "2026-06-01", "group_by": "product", "limit": 2.0,
@@ -441,30 +418,44 @@ func TestGetSales_groupByLimitKeepsTotal(t *testing.T) {
 	}
 }
 
+func TestGetSales_groupByUsesCreationDay(t *testing.T) {
+	// Created 2026-11-26 23:59 Santiago, closed after midnight.
+	s := tSale{id: 1, created: "2026-11-27T02:59:00Z", lines: []tLine{ln(31, "TACOS M", 1, 7000)}}
+	doc := strings.Replace(string(v1Doc(s)), `"closedAt":"2026-11-27T02:59:00Z"`, `"closedAt":"2026-11-27T03:20:00Z"`, 1)
+	client := v1Mock(t, func(url.Values) ([]byte, error) { return []byte(doc), nil })
+	got := mustSales(t, client, map[string]any{"t1": "2026-11-26", "t2": "2026-11-26", "group_by": "day"})
+	rows := got["rows"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["day"] != "2026-11-26" {
+		t.Errorf("rows = %v, want one row for 2026-11-26", rows)
+	}
+}
+
+func TestGetSales_canceledOnlySaleIsNoTicket(t *testing.T) {
+	client := v1Mock(t, v1Pages(tSale{id: 1, created: "2026-05-01T16:00:00Z",
+		lines: []tLine{{pid: 31, name: "TACOS M", qty: 1, price: 7000, canceled: true}}}))
+	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "group_by": "day"})
+	if got["tickets"] != 0.0 {
+		t.Errorf("tickets = %v, want 0", got["tickets"])
+	}
+}
+
 // TestGetSales_tacosSizes24Months is the W5 acceptance case: monthly units
 // and amount per tacos size over 24 months in one call, well under the
-// ~25k-token MCP output cap.
+// ~25k-token MCP output cap, in few requests.
 func TestGetSales_tacosSizes24Months(t *testing.T) {
-	sizes := map[int]string{101: "TACOS S", 102: "TACOS M", 103: "TACOS L", 104: "TACOS XL", 105: "TACOS XXL"}
-	products := map[string]any{"404": map[string]any{"id": 404, "name": "COCA COLA"}}
-	for id, n := range sizes {
-		products[strconv.Itoa(id)] = map[string]any{"id": id, "name": n}
-	}
-	productsJSON, _ := json.Marshal(products)
-	var nextID atomic.Int64
-	nextID.Store(100000)
-	client := &mockClient{getFunc: func(_ context.Context, path string, p url.Values) ([]byte, error) {
-		if path == "/products" {
-			return productsJSON, nil
-		}
-		from, _ := time.Parse(fudoTimeLayout, p.Get("t1"))
-		at := from.Add(15 * time.Hour).Format(time.RFC3339)
-		var sales []map[string]any
+	sizes := []string{"TACOS S", "TACOS M", "TACOS L", "TACOS XL", "TACOS XXL"}
+	start := time.Date(2024, 12, 1, 15, 0, 0, 0, time.UTC)
+	var sales []tSale
+	for d := 0; d < 730; d++ {
+		at := start.AddDate(0, 0, d).Format(time.RFC3339)
 		for i := 0; i < 20; i++ {
-			sales = append(sales, sale(int(nextID.Add(1)), at, line(101+i%5, 1, 5000), line(404, 1, 1500)))
+			sales = append(sales, tSale{id: len(sales) + 1, created: at,
+				lines: []tLine{ln(101+i%5, sizes[i%5], 1, 5000), ln(404, "COCA COLA", 1, 1500)}})
 		}
-		return salesJSON(sales...), nil
-	}}
+	}
+	var calls atomic.Int32
+	serve := v1Pages(sales...)
+	client := v1Mock(t, func(p url.Values) ([]byte, error) { calls.Add(1); return serve(p) })
 	out, err := runSales(t, client, map[string]any{
 		"t1": "2024-12-01", "t2": "2026-11-30", "group_by": "product,month", "product": "tacos",
 	})
@@ -484,11 +475,14 @@ func TestGetSales_tacosSizes24Months(t *testing.T) {
 	if got.Tickets != 730*20 {
 		t.Errorf("tickets = %d, want %d", got.Tickets, 730*20)
 	}
+	if want := int32(730*20/v1PageSize + 1); calls.Load() != want {
+		t.Errorf("requests = %d, want %d", calls.Load(), want)
+	}
 	// ~4 bytes per token: 25k tokens is ~100 KB.
 	if len(out) > 20000 {
 		t.Errorf("output = %d bytes, want well under the token cap", len(out))
 	}
-	t.Logf("24-month tacos aggregation: %d bytes, %d rows", len(out), len(got.Rows))
+	t.Logf("24-month tacos aggregation: %d bytes, %d rows, %d requests", len(out), len(got.Rows), calls.Load())
 }
 
 func TestPeriodKey(t *testing.T) {
@@ -502,6 +496,151 @@ func TestPeriodKey(t *testing.T) {
 	}
 }
 
+// ---- full=true raw tickets (legacy /sales) -------------------------------
+
+func fullParams(t1, t2 string) map[string]any {
+	return map[string]any{"t1": t1, "t2": t2, "full": true}
+}
+
+func TestGetSalesFull_fetchesEachSantiagoDay(t *testing.T) {
+	var mu sync.Mutex
+	var ranges []string
+	client := legacyMock(t, func(p url.Values) ([]byte, error) {
+		mu.Lock()
+		ranges = append(ranges, p.Get("t1")+" "+p.Get("t2")+" "+p.Get("page")+" "+p.Get("dc"))
+		mu.Unlock()
+		return []byte(`{}`), nil
+	})
+	mustSales(t, client, fullParams("2026-04-04", "2026-04-05"))
+	sort.Strings(ranges)
+	want := []string{
+		"2026-04-04T03:00:00.000Z 2026-04-05T04:00:00.000Z 1 0",
+		"2026-04-05T04:00:00.000Z 2026-04-06T04:00:00.000Z 1 0",
+	}
+	if !reflect.DeepEqual(ranges, want) {
+		t.Errorf("ranges = %q, want %q", ranges, want)
+	}
+}
+
+func TestGetSalesFull_followsPagination(t *testing.T) {
+	var mu sync.Mutex
+	var pages []string
+	client := legacyMock(t, func(p url.Values) ([]byte, error) {
+		mu.Lock()
+		pages = append(pages, p.Get("page"))
+		mu.Unlock()
+		switch p.Get("page") {
+		case "1":
+			return salesPage(1000, salesPageSize), nil
+		case "2":
+			return salesPage(2000, salesPageSize), nil
+		case "3":
+			return salesPage(3000, 5), nil
+		}
+		return nil, fmt.Errorf("unexpected page %q", p.Get("page"))
+	})
+	got := mustSales(t, client, fullParams("2026-05-01", "2026-05-01"))
+	if len(got) != 2*salesPageSize+5 {
+		t.Errorf("got %d sales, want %d", len(got), 2*salesPageSize+5)
+	}
+	if strings.Join(pages, ",") != "1,2,3" {
+		t.Errorf("pages requested = %v, want 1,2,3", pages)
+	}
+}
+
+func TestGetSalesFull_stopsWhenPageRepeats(t *testing.T) {
+	var calls atomic.Int32
+	client := legacyMock(t, func(url.Values) ([]byte, error) {
+		calls.Add(1)
+		return salesPage(1000, salesPageSize), nil
+	})
+	mustSales(t, client, fullParams("2026-05-01", "2026-05-01"))
+	if calls.Load() != 2 {
+		t.Errorf("calls = %d, want 2 (stop when a page brings no new sale)", calls.Load())
+	}
+}
+
+func TestGetSalesFull_deduplicatesDaysAndLimits(t *testing.T) {
+	client := legacyMock(t, func(url.Values) ([]byte, error) { return salesPage(1000, 3), nil })
+	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-07", "full": true, "limit": 2.0})
+	if len(got) != 2 || got["1000"] == nil || got["1001"] == nil {
+		t.Errorf("got %v, want the 2 oldest of 3 distinct sales", got)
+	}
+}
+
+func TestGetSalesFull_boundedConcurrency(t *testing.T) {
+	var inFlight, peak atomic.Int32
+	client := legacyMock(t, func(url.Values) ([]byte, error) {
+		n := inFlight.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+		inFlight.Add(-1)
+		return []byte(`{}`), nil
+	})
+	mustSales(t, client, fullParams("2026-05-01", "2026-05-14"))
+	if p := peak.Load(); p < 2 || int(p) > salesConcurrency {
+		t.Errorf("peak concurrent requests = %d, want 2..%d", p, salesConcurrency)
+	}
+}
+
+func TestGetSalesFull_errorStopsFetch(t *testing.T) {
+	var calls atomic.Int32
+	client := legacyMock(t, func(p url.Values) ([]byte, error) {
+		calls.Add(1)
+		if strings.HasPrefix(p.Get("t1"), "2026-05-02") {
+			return nil, errors.New("boom")
+		}
+		time.Sleep(5 * time.Millisecond)
+		return []byte(`{}`), nil
+	})
+	_, err := runSales(t, client, fullParams("2026-05-01", "2026-05-31"))
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v, want boom", err)
+	}
+	if calls.Load() > 20 {
+		t.Errorf("calls = %d, want the fetch to stop soon after the error", calls.Load())
+	}
+}
+
+func TestGetSalesFull_emptyPageAsArray(t *testing.T) {
+	client := legacyMock(t, func(url.Values) ([]byte, error) { return []byte(`[]`), nil })
+	if got := mustSales(t, client, fullParams("2026-05-01", "2026-05-03")); len(got) != 0 {
+		t.Errorf("got %v, want no sale", got)
+	}
+}
+
+func TestGetSalesFull_pageGuardIsAnError(t *testing.T) {
+	var page atomic.Int32
+	client := legacyMock(t, func(url.Values) ([]byte, error) {
+		return salesPage(int(page.Add(1))*1000, salesPageSize), nil
+	})
+	_, err := runSales(t, client, fullParams("2026-05-01", "2026-05-01"))
+	if err == nil || !strings.Contains(err.Error(), "truncated") {
+		t.Errorf("err = %v, want a truncation error", err)
+	}
+}
+
+func TestGetSalesFull_rawTickets(t *testing.T) {
+	client := legacyMock(t, func(url.Values) ([]byte, error) { return fixture(t, "sales"), nil })
+	out, err := runSales(t, client, fullParams("2026-05-27", "2026-05-27"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want any
+	json.Unmarshal([]byte(out), &got)
+	json.Unmarshal(fixture(t, "sales"), &want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("full output differs from the raw FUDO sales")
+	}
+}
+
+// ---- get_sales_summary ---------------------------------------------------
+
 func TestGetSalesSummary_defaultsDateTypeToDay(t *testing.T) {
 	mock := &mockClient{
 		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
@@ -514,13 +653,11 @@ func TestGetSalesSummary_defaultsDateTypeToDay(t *testing.T) {
 			return []byte(`{}`), nil
 		},
 	}
-
-	def := findDef(salesDefs(mock, NewCatalog(mock, time.Hour)), "get_sales_summary")
+	def := findDef(salesDefs(mock), "get_sales_summary")
 	if def == nil {
 		t.Fatal("get_sales_summary not found")
 	}
-	_, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-08"})
-	if err != nil {
+	if _, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-08"}); err != nil {
 		t.Fatalf("Handler() error = %v", err)
 	}
 }
@@ -533,15 +670,4 @@ func findDef(defs []Definition, name string) *Definition {
 		}
 	}
 	return nil
-}
-
-func TestGetSales_pageGuardIsAnError(t *testing.T) {
-	var page atomic.Int32
-	client := salesMock(t, func(url.Values) ([]byte, error) {
-		return salesPage(int(page.Add(1))*1000, salesPageSize), nil
-	})
-	_, err := runSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01"})
-	if err == nil || !strings.Contains(err.Error(), "truncated") {
-		t.Errorf("err = %v, want a truncation error", err)
-	}
 }
