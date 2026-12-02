@@ -2,11 +2,9 @@ package tools
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"sort"
 	"time"
-	_ "time/tzdata" // America/Santiago without a system tz database
 
 	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
@@ -18,14 +16,10 @@ func cashDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 			Description: "Entrées et sorties de caisse (income/outcome) avec commentaire et caisse concernée.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
-				{Name: "t2", Description: "Date fin YYYY-MM-DD", Required: true},
+				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				t1, err := toFudoTimestamp(stringParam(params, "t1"))
-				if err != nil {
-					return "", err
-				}
-				t2, err := toFudoTimestamp(stringParam(params, "t2"))
+				t1, t2, err := dateParamsRange(params)
 				if err != nil {
 					return "", err
 				}
@@ -43,7 +37,7 @@ func cashDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 			Description: "Clôtures de caisse : caisse, ouverture/clôture, fond initial, encaissé, restant, détail par moyen de paiement. Sans dates : 30 derniers jours.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD (défaut : il y a 29 jours)"},
-				{Name: "t2", Description: "Date fin YYYY-MM-DD (défaut : demain, donc aujourd'hui inclus)"},
+				{Name: "t2", Description: "Date fin YYYY-MM-DD (incluse ; défaut : aujourd'hui)"},
 				fullParam,
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
@@ -83,40 +77,21 @@ var nowFunc = time.Now
 // defaultCashCountsDays is the window get_cash_counts uses without dates.
 const defaultCashCountsDays = 30
 
-// santiagoLocation is the restaurant's zone, used only to pick "today" for
-// default ranges. The time/tzdata import makes it load on any system.
-func santiagoLocation() *time.Location {
-	loc, err := time.LoadLocation("America/Santiago")
-	if err != nil {
-		panic("embedded tz database lacks America/Santiago: " + err.Error())
-	}
-	return loc
-}
-
-// cashCountsRange resolves optional t1/t2 dates into FUDO timestamps, using
-// the toFudoTimestamp day convention. Missing t2 means tomorrow (so today is
-// included); missing t1 means defaultCashCountsDays before t2.
+// cashCountsRange resolves optional inclusive t1/t2 dates into FUDO
+// timestamps. Missing t2 means today in Santiago; missing t1 means
+// defaultCashCountsDays days ending on t2.
 func cashCountsRange(t1, t2 string, now time.Time) (string, string, error) {
 	if t2 == "" {
-		today := now.In(santiagoLocation())
-		t2 = today.AddDate(0, 0, 1).Format("2006-01-02")
+		t2 = now.In(santiagoLocation()).Format("2006-01-02")
 	}
 	if t1 == "" {
-		end, err := time.Parse("2006-01-02", t2)
+		end, err := parseDate(t2)
 		if err != nil {
-			return "", "", fmt.Errorf("invalid date %q: expected YYYY-MM-DD", t2)
+			return "", "", err
 		}
-		t1 = end.AddDate(0, 0, -defaultCashCountsDays).Format("2006-01-02")
+		t1 = end.AddDate(0, 0, 1-defaultCashCountsDays).Format("2006-01-02")
 	}
-	from, err := toFudoTimestamp(t1)
-	if err != nil {
-		return "", "", err
-	}
-	to, err := toFudoTimestamp(t2)
-	if err != nil {
-		return "", "", err
-	}
-	return from, to, nil
+	return fudoDayRange(t1, t2)
 }
 
 // leanCashCount keeps the closure totals (the per-date and outcome detail

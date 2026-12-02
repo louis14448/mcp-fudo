@@ -111,13 +111,19 @@ func TestGetCashCounts_dateRange(t *testing.T) {
 		params map[string]any
 		t1, t2 string
 	}{
-		// 2026-06-10T02:00Z is still 2026-06-09 in Santiago (UTC-4 convention).
-		{"default last 30 days", time.Date(2026, 6, 10, 2, 0, 0, 0, time.UTC), map[string]any{}, "2026-05-11", "2026-06-10"},
+		// 2026-06-10T02:00Z is still 2026-06-09 in Santiago winter time (UTC-4):
+		// 30 days ending on 2026-06-09, which is included.
+		{"default last 30 days", time.Date(2026, 6, 10, 2, 0, 0, 0, time.UTC), map[string]any{},
+			"2026-05-11T04:00:00.000Z", "2026-06-10T04:00:00.000Z"},
 		// 2026-12-02T03:30Z is 00:30 on 2026-12-02 in Santiago summer time (UTC-3).
-		{"default uses Santiago summer time", time.Date(2026, 12, 2, 3, 30, 0, 0, time.UTC), map[string]any{}, "2026-11-03", "2026-12-03"},
-		{"explicit range", time.Time{}, map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"}, "2026-05-27", "2026-05-28"},
-		{"only t1", time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC), map[string]any{"t1": "2026-05-01"}, "2026-05-01", "2026-09-02"},
-		{"only t2", time.Time{}, map[string]any{"t2": "2026-06-20"}, "2026-05-21", "2026-06-20"},
+		{"default uses Santiago summer time", time.Date(2026, 12, 2, 3, 30, 0, 0, time.UTC), map[string]any{},
+			"2026-11-03T03:00:00.000Z", "2026-12-03T03:00:00.000Z"},
+		{"explicit range includes t2", time.Time{}, map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"},
+			"2026-05-27T04:00:00.000Z", "2026-05-29T04:00:00.000Z"},
+		{"only t1 runs to today", time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC), map[string]any{"t1": "2026-05-01"},
+			"2026-05-01T04:00:00.000Z", "2026-09-02T04:00:00.000Z"},
+		{"only t2 keeps 30 days", time.Time{}, map[string]any{"t2": "2026-06-20"},
+			"2026-05-22T04:00:00.000Z", "2026-06-21T04:00:00.000Z"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,7 +131,7 @@ func TestGetCashCounts_dateRange(t *testing.T) {
 			client := newFixtureClient(t, nil)
 			out := callTool(t, allDefs(client), "get_cash_counts", tc.params)
 			p := client.params["/cash_counts"]
-			if p.Get("t1") != tc.t1+"T04:00:00.000Z" || p.Get("t2") != tc.t2+"T04:00:00.000Z" || p.Get("dateType") != "d" {
+			if p.Get("t1") != tc.t1 || p.Get("t2") != tc.t2 || p.Get("dateType") != "d" {
 				t.Errorf("params = %v, want t1=%s t2=%s dateType=d", p, tc.t1, tc.t2)
 			}
 			if !strings.HasPrefix(out, `[{"cashRegisterId":3,`) && !strings.HasPrefix(out, `[{"cashRegister":`) {

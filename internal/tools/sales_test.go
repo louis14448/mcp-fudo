@@ -22,8 +22,9 @@ func TestGetSales_callsCorrectEndpointWithTimestamps(t *testing.T) {
 			if params.Get("t1") != "2026-05-01T04:00:00.000Z" {
 				t.Errorf("t1 = %q, want 2026-05-01T04:00:00.000Z", params.Get("t1"))
 			}
-			if params.Get("t2") != "2026-05-08T04:00:00.000Z" {
-				t.Errorf("t2 = %q, want 2026-05-08T04:00:00.000Z", params.Get("t2"))
+			// t2 is inclusive: the range ends at the start of the next day.
+			if params.Get("t2") != "2026-05-09T04:00:00.000Z" {
+				t.Errorf("t2 = %q, want 2026-05-09T04:00:00.000Z", params.Get("t2"))
 			}
 			return []byte(fixture), nil
 		},
