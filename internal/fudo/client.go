@@ -127,6 +127,9 @@ func (c *Client) authenticate(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return "", ErrRateLimit // retried by doWithRetry like any 429
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("fudo: authenticate returned %d", resp.StatusCode)
 	}

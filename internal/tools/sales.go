@@ -535,16 +535,16 @@ func aggregateSales(ctx context.Context, client fudo.FudoClient, cat *Catalog, q
 			return false
 		}
 		key := period
-		r := &aggRow{period: period}
 		if q.byProd {
-			pid := idKey(productID)
-			key = pid + "|" + period
-			r.productID = productID
-			r.product = products[pid]
+			key = idKey(productID) + "|" + period
 		}
-		if existing, ok := rows[key]; ok {
-			r = existing
-		} else {
+		r, ok := rows[key]
+		if !ok {
+			r = &aggRow{period: period}
+			if q.byProd {
+				r.productID = productID
+				r.product = products[idKey(productID)]
+			}
 			rows[key] = r
 		}
 		if inCombo {
@@ -667,7 +667,7 @@ func salesDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse (ex: 2026-05-08)", Required: true},
 				{Name: "group_by", Description: "Agrégation : product, day, week, month, product,day, product,week ou product,month"},
 				{Name: "product", Description: "Filtre produit : sous-chaîne du nom, sans casse (ex: tacos)"},
-				{Name: "limit", Description: "Nombre max de tickets (ou de lignes agrégées) retournés"},
+				{Name: "limit", Description: "Nombre max de tickets (les plus anciens d'abord) ou de lignes agrégées retournés"},
 				{Name: "full", Description: "true = tickets FUDO bruts complets (lourd), sans group_by ni product"},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
