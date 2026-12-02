@@ -141,7 +141,11 @@ func v1Doc(sales ...tSale) []byte {
 		if l.name != "" {
 			include("Product", strconv.Itoa(l.pid), map[string]any{"name": l.name}, nil)
 		}
-		include(typ, id, map[string]any{"quantity": l.qty, "price": l.price, "canceled": canceledAt(l.canceled)}, rels)
+		attrs := map[string]any{"quantity": l.qty, "price": l.price, "status": "PENDING"}
+		if typ == "Item" {
+			attrs["canceled"] = canceledAt(l.canceled) // FUDO subitems have no canceled attribute
+		}
+		include(typ, id, attrs, rels)
 		return ref{"type": typ, "id": id}
 	}
 	for _, s := range sales {
@@ -234,8 +238,8 @@ func TestGetSales_v1Pagination(t *testing.T) {
 	if got["total"] != float64(v1PageSize+3) || len(got["sales"].([]any)) != 1 {
 		t.Errorf("total = %v, sales = %d, want %d and 1", got["total"], len(got["sales"].([]any)), v1PageSize+3)
 	}
-	if strings.Join(pages, ",") != "1,2" {
-		t.Errorf("pages = %v, want 1,2", pages)
+	if strings.Join(pages, ",") != "1,2,3" {
+		t.Errorf("pages = %v, want 1,2,3 (stop on the empty page)", pages)
 	}
 }
 
@@ -360,34 +364,34 @@ func TestGetSales_groupBy(t *testing.T) {
 		rows             []row
 	}{
 		{"product", "", 3, []row{
-			{"product": "TACOS M", "quantity": 3.0, "subQuantity": 1.0, "amount": 21000.0, "tickets": 3.0},
-			{"product": "MENU TACOS M", "quantity": 1.0, "amount": 9990.0, "tickets": 1.0},
-			{"product": "TACOS XL", "quantity": 1.0, "amount": 9000.0, "tickets": 1.0},
-			{"product": "COCA COLA", "quantity": 1.0, "amount": 1500.0, "tickets": 1.0},
+			{"product": "TACOS M", "quantity": 3.0, "subQuantity": 1.0, "grossAmount": 21000.0, "tickets": 3.0},
+			{"product": "MENU TACOS M", "quantity": 1.0, "grossAmount": 9990.0, "tickets": 1.0},
+			{"product": "TACOS XL", "quantity": 1.0, "grossAmount": 9000.0, "tickets": 1.0},
+			{"product": "COCA COLA", "quantity": 1.0, "grossAmount": 1500.0, "tickets": 1.0},
 		}},
 		{"day", "", 3, []row{
-			{"day": "2026-05-29", "quantity": 4.0, "subQuantity": 1.0, "amount": 25490.0, "tickets": 2.0},
-			{"day": "2026-06-01", "quantity": 2.0, "amount": 16000.0, "tickets": 1.0},
+			{"day": "2026-05-29", "quantity": 4.0, "subQuantity": 1.0, "grossAmount": 25490.0, "tickets": 2.0},
+			{"day": "2026-06-01", "quantity": 2.0, "grossAmount": 16000.0, "tickets": 1.0},
 		}},
 		{"week", "", 3, []row{
-			{"week": "2026-05-25", "quantity": 4.0, "subQuantity": 1.0, "amount": 25490.0, "tickets": 2.0},
-			{"week": "2026-06-01", "quantity": 2.0, "amount": 16000.0, "tickets": 1.0},
+			{"week": "2026-05-25", "quantity": 4.0, "subQuantity": 1.0, "grossAmount": 25490.0, "tickets": 2.0},
+			{"week": "2026-06-01", "quantity": 2.0, "grossAmount": 16000.0, "tickets": 1.0},
 		}},
 		{"month", "tacos", 3, []row{
-			{"month": "2026-05", "quantity": 3.0, "subQuantity": 1.0, "amount": 23990.0, "tickets": 2.0},
-			{"month": "2026-06", "quantity": 2.0, "amount": 16000.0, "tickets": 1.0},
+			{"month": "2026-05", "quantity": 3.0, "subQuantity": 1.0, "grossAmount": 23990.0, "tickets": 2.0},
+			{"month": "2026-06", "quantity": 2.0, "grossAmount": 16000.0, "tickets": 1.0},
 		}},
 		{"product,month", "tacos ", 3, []row{
-			{"product": "MENU TACOS M", "month": "2026-05", "quantity": 1.0, "amount": 9990.0, "tickets": 1.0},
-			{"product": "TACOS M", "month": "2026-05", "quantity": 2.0, "subQuantity": 1.0, "amount": 14000.0, "tickets": 2.0},
-			{"product": "TACOS M", "month": "2026-06", "quantity": 1.0, "amount": 7000.0, "tickets": 1.0},
-			{"product": "TACOS XL", "month": "2026-06", "quantity": 1.0, "amount": 9000.0, "tickets": 1.0},
+			{"product": "MENU TACOS M", "month": "2026-05", "quantity": 1.0, "grossAmount": 9990.0, "tickets": 1.0},
+			{"product": "TACOS M", "month": "2026-05", "quantity": 2.0, "subQuantity": 1.0, "grossAmount": 14000.0, "tickets": 2.0},
+			{"product": "TACOS M", "month": "2026-06", "quantity": 1.0, "grossAmount": 7000.0, "tickets": 1.0},
+			{"product": "TACOS XL", "month": "2026-06", "quantity": 1.0, "grossAmount": 9000.0, "tickets": 1.0},
 		}},
 		{"product,day", "coca", 1, []row{
-			{"product": "COCA COLA", "day": "2026-05-29", "quantity": 1.0, "amount": 1500.0, "tickets": 1.0},
+			{"product": "COCA COLA", "day": "2026-05-29", "quantity": 1.0, "grossAmount": 1500.0, "tickets": 1.0},
 		}},
 		{"product,week", "xl", 1, []row{
-			{"product": "TACOS XL", "week": "2026-06-01", "quantity": 1.0, "amount": 9000.0, "tickets": 1.0},
+			{"product": "TACOS XL", "week": "2026-06-01", "quantity": 1.0, "grossAmount": 9000.0, "tickets": 1.0},
 		}},
 	}
 	for _, tc := range cases {
@@ -419,7 +423,7 @@ func TestGetSales_amountIncludesPricedSubitems(t *testing.T) {
 		json.Unmarshal([]byte(out), &got)
 		var sum float64
 		for _, r := range got.Rows {
-			sum += r["amount"].(float64)
+			sum += r["grossAmount"].(float64)
 		}
 		if sum != 17400 {
 			t.Errorf("group_by=%s: amounts sum to %v, want the ticket total 17400", g, sum)
@@ -448,6 +452,43 @@ func TestGetSales_reportsUnresolvedReferences(t *testing.T) {
 	lean := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01"})
 	if s := lean["sales"].([]any)[0].(map[string]any); s["unresolved"] != 1.0 {
 		t.Errorf("lean sale = %v, want unresolved 1", s)
+	}
+}
+
+func TestGetSales_unresolvedProductAndSubitemName(t *testing.T) {
+	doc := v1Doc(tSale{id: 1, created: "2026-05-01T16:00:00Z", lines: []tLine{ln(31, "", 1, 7000)}})
+	var d map[string]any
+	json.Unmarshal(doc, &d)
+	// A subitem without a product but with a free-text name.
+	for _, r := range d["included"].([]any) {
+		res := r.(map[string]any)
+		if res["type"] == "Item" {
+			res["relationships"].(map[string]any)["subitems"] = map[string]any{"data": []any{map[string]any{"type": "Subitem", "id": "s1"}}}
+		}
+	}
+	d["included"] = append(d["included"].([]any), map[string]any{"type": "Subitem", "id": "s1",
+		"attributes":    map[string]any{"quantity": 1.0, "price": 0.0, "name": "SIN CEBOLLA"},
+		"relationships": map[string]any{"product": map[string]any{"data": nil}}})
+	b, _ := json.Marshal(d)
+	client := v1Mock(t, func(url.Values) ([]byte, error) { return b, nil })
+	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "group_by": "product"})
+	if got["unresolved"] != 1.0 {
+		t.Errorf("unresolved = %v, want 1 (product 31 not included)", got["unresolved"])
+	}
+	var names []string
+	for _, r := range got["rows"].([]any) {
+		names = append(names, fmt.Sprint(r.(map[string]any)["product"]))
+	}
+	if !strings.Contains(strings.Join(names, ","), "SIN CEBOLLA") {
+		t.Errorf("rows = %v, want the free-text subitem name", got["rows"])
+	}
+}
+
+func TestGetSales_openSaleMissingRefsDoNotFlagTotals(t *testing.T) {
+	client := v1Mock(t, v1Pages(tSale{id: 1, created: "2026-05-01T16:00:00Z", state: "OPEN", lines: []tLine{ln(31, "", 1, 7000)}}))
+	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "group_by": "day"})
+	if got["unresolved"] != nil || got["skipped"] != 1.0 {
+		t.Errorf("unresolved = %v, skipped = %v, want none and 1", got["unresolved"], got["skipped"])
 	}
 }
 
@@ -517,7 +558,7 @@ func TestGetSales_tacosSizes24Months(t *testing.T) {
 	if got.Tickets != 730*20 {
 		t.Errorf("tickets = %d, want %d", got.Tickets, 730*20)
 	}
-	if want := int32(730*20/v1PageSize + 1); calls.Load() != want {
+	if want := int32(730*20/v1PageSize + 2); calls.Load() != want {
 		t.Errorf("requests = %d, want %d", calls.Load(), want)
 	}
 	// ~4 bytes per token: 25k tokens is ~100 KB.

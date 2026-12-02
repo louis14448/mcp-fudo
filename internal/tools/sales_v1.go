@@ -91,14 +91,19 @@ func fetchV1Sales(ctx context.Context, client fudo.FudoClient, t1, t2 string, vi
 		for _, inc := range doc.Included {
 			included[inc.Type+":"+inc.ID] = inc
 		}
+		fresh := 0
 		for _, res := range doc.Data {
 			if seen[res.ID] {
 				continue
 			}
 			seen[res.ID] = true
+			fresh++
 			visit(decodeV1Sale(res, included))
 		}
-		if len(doc.Data) < v1PageSize {
+		// Stop on an empty page, not on a short one: if FUDO ever served
+		// fewer than page[size] items per page, a short page would end the
+		// read early and silently understate the totals.
+		if len(doc.Data) == 0 || fresh == 0 {
 			return nil
 		}
 	}
@@ -146,10 +151,10 @@ func decodeV1Sale(res jsonAPIResource, inc map[string]jsonAPIResource) *v1Sale {
 		if it.Attributes["canceled"] != nil {
 			continue
 		}
-		line := decodeV1Line(it, inc)
+		line := decodeV1Line(it, inc, &s.missing)
 		for _, sub := range rel(it, "subitems") {
 			if sub.Attributes["canceled"] == nil {
-				line.subitems = append(line.subitems, decodeV1Line(sub, inc))
+				line.subitems = append(line.subitems, decodeV1Line(sub, inc, &s.missing))
 			}
 		}
 		s.items = append(s.items, line)
@@ -157,11 +162,19 @@ func decodeV1Sale(res jsonAPIResource, inc map[string]jsonAPIResource) *v1Sale {
 	return s
 }
 
-func decodeV1Line(res jsonAPIResource, inc map[string]jsonAPIResource) v1Line {
+// decodeV1Line reads an item or subitem. missing counts a product reference
+// FUDO did not include. A subitem without a product keeps its free-text name.
+func decodeV1Line(res jsonAPIResource, inc map[string]jsonAPIResource, missing *int) v1Line {
 	l := v1Line{quantity: attrNum(res.Attributes, "quantity"), price: attrNum(res.Attributes, "price")}
 	if ref := relRef(res, "product"); ref != "" {
 		l.productID = strings.TrimPrefix(ref, "Product:")
-		l.product = attrStr(inc[ref].Attributes, "name")
+		if p, ok := inc[ref]; ok {
+			l.product = attrStr(p.Attributes, "name")
+		} else {
+			*missing++
+		}
+	} else {
+		l.product = attrStr(res.Attributes, "name")
 	}
 	return l
 }
@@ -367,9 +380,9 @@ type aggRow struct {
 
 // aggregateSales totals the lines of closed sales by product and/or period
 // instead of listing tickets. quantity counts a product sold as a line,
-// subQuantity as a subitem of another line (modifier or combo part); amount
-// is quantity x price of both (a line's price excludes its subitems, checked
-// live), before ticket discounts. tickets counts
+// subQuantity as a subitem of another line (modifier or combo part);
+// grossAmount is quantity x price of both (a line's price excludes its
+// subitems, checked live), before ticket discounts: not net revenue. tickets counts
 // distinct sales per row. Periods use the creation time, the field the API
 // filters on.
 func aggregateSales(ctx context.Context, client fudo.FudoClient, q salesQuery) (string, error) {
@@ -405,11 +418,11 @@ func aggregateSales(ctx context.Context, client fudo.FudoClient, q salesQuery) (
 	}
 
 	err := fetchV1Sales(ctx, client, q.t1, q.t2, func(s *v1Sale) {
-		missing += s.missing
 		if s.state != closedState {
 			skipped++
 			return
 		}
+		missing += s.missing
 		period := ""
 		if q.byPeriod != "" {
 			if s.createdAt.IsZero() {
@@ -461,7 +474,7 @@ func aggregateSales(ctx context.Context, client fudo.FudoClient, q salesQuery) (
 	}
 	out := make([]map[string]any, len(list))
 	for i, r := range list {
-		row := map[string]any{"quantity": round4(r.quantity), "amount": round4(r.amount), "tickets": r.tickets}
+		row := map[string]any{"quantity": round4(r.quantity), "grossAmount": round4(r.amount), "tickets": r.tickets}
 		if q.byProd {
 			if r.product != "" {
 				row["product"] = r.product
@@ -478,7 +491,7 @@ func aggregateSales(ctx context.Context, client fudo.FudoClient, q salesQuery) (
 		out[i] = row
 	}
 	result := map[string]any{
-		"t1": q.t1, "t2": q.t2, "groupBy": strings.Join(q.groupBy, ","),
+		"t1": q.t1, "t2": q.t2, "groupBy": strings.Join(q.groupBy, ","), "dated": "createdAt",
 		"tickets": tickets, "rowsTotal": total, "rows": out,
 	}
 	if q.product != "" {
