@@ -28,7 +28,7 @@ FudoClient (HTTP + JWT)
 
 | Tool | Description |
 |------|-------------|
-| `get_sales` | Compact tickets: type, total, payments with names, lines as product/count/price. `product` filters by name (case-insensitive substring) and keeps only matching lines (`total` stays the ticket's paid total), `limit` keeps the first N tickets (oldest first), `full=true` returns raw FUDO tickets. With `group_by` (`product`, `day`, `week`, `month`, `product,day`, `product,week`, `product,month`) it returns totals (quantity, amount, tickets) instead, fine over long periods. In totals, `quantity` and `amount` (count × price, before ticket discounts) come from the product as sold; `comboQuantity` counts units sold inside a combo, whose price stays on the combo product. Periods use the ticket creation time, the field `/sales` filters on. Max range: 31 days of tickets, 1,100 days with `group_by`. |
+| `get_sales` | Compact tickets: type, total, payments with names, lines as product/count/price with their subitems (modifiers, combo parts). `product` filters by name (case-insensitive substring) and keeps only matching lines (`total` stays the ticket total), `limit` keeps the first N tickets (oldest first), `full=true` returns raw web-app tickets. With `group_by` (`product`, `day`, `week`, `month`, `product,day`, `product,week`, `product,month`) it returns totals of closed sales (quantity, subQuantity, amount, tickets) instead: 24 months take about a minute. `quantity` counts a product sold as a line, `subQuantity` as a subitem of another line; `amount` is quantity × price before ticket discounts. Periods use the ticket creation time. Max range: 31 days of tickets, 1,100 days with `group_by`. |
 | `get_stock_movements` | Stock movements with product/ingredient names and `saleId`. `summary=true` returns totals per product or ingredient. |
 | `get_tips` | Tips: id, amount, payment type name, date, `saleId`. |
 | `get_expenses` | Auto-paginated expenses (50/page). |
@@ -117,7 +117,7 @@ Concurrent first calls share one login.
 
 **Rate limit** — every FUDO call is retried after HTTP 429 with backoff (5 s, 15 s, 30 s, 60 s, or `Retry-After` when longer), at most `http.max_retries` times and within `http.retry_budget_seconds` of total waiting per call (default 600 s). FUDO allows about 100 requests per 5 minutes per account, then asks to wait about 270 s.
 
-**Sales fetch** — `get_sales` splits the range into Santiago days and fetches 3 days at a time, each day page by page (30 sales per page). Aggregation streams the pages, so memory stays low over 24 months; such a call still makes thousands of requests and takes minutes.
+**Sales fetch** — compact tickets and `group_by` totals read the public API `/v1alpha1/sales` (JSON:API, 500 sales per page, filtered on `createdAt`, product and payment names included), with the same login token. `full=true` reads the web-app `/sales` (30 sales per page), one Santiago day at a time, 3 days in parallel.
 
 **Santiago timezone and date ranges** — dated tools take `t1` and `t2` as `YYYY-MM-DD`, both inclusive. They are converted to the UTC start of the day in `America/Santiago` (daylight saving aware: `T04:00:00.000Z` in winter, `T03:00:00.000Z` in summer); `t2` becomes the start of the day after it. The tz database is embedded with `time/tzdata`, so the binary needs no system zone files.
 

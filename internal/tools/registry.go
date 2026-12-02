@@ -24,7 +24,7 @@ type Param struct {
 func All(client fudo.FudoClient) []Definition {
 	cat := NewCatalog(client, DefaultCatalogTTL)
 	var defs []Definition
-	defs = append(defs, salesDefs(client, cat)...)
+	defs = append(defs, salesDefs(client)...)
 	defs = append(defs, stockDefs(client, cat)...)
 	defs = append(defs, cashDefs(client, cat)...)
 	defs = append(defs, tipsDefs(client, cat)...)
