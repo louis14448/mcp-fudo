@@ -76,14 +76,10 @@ func salesDefs(client fudo.FudoClient) []Definition {
 			Description: "Ventes détaillées avec lignes de commande, paiements et données livraison. Fenêtre max recommandée : 1 semaine.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD (ex: 2026-05-01)", Required: true},
-				{Name: "t2", Description: "Date fin YYYY-MM-DD (ex: 2026-05-08)", Required: true},
+				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse (ex: 2026-05-08)", Required: true},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				t1, err := toFudoTimestamp(stringParam(params, "t1"))
-				if err != nil {
-					return "", err
-				}
-				t2, err := toFudoTimestamp(stringParam(params, "t2"))
+				t1, t2, err := dateParamsRange(params)
 				if err != nil {
 					return "", err
 				}
@@ -95,15 +91,11 @@ func salesDefs(client fudo.FudoClient) []Definition {
 			Description: "Résumé du CA par période : totaux par type de vente, moyen de paiement, nombre de tickets. OK sur longues périodes.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
-				{Name: "t2", Description: "Date fin YYYY-MM-DD", Required: true},
+				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
 				{Name: "date_type", Description: "Granularité : d (jour), w (semaine), m (mois). Défaut : d", Required: false},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				t1, err := toFudoTimestamp(stringParam(params, "t1"))
-				if err != nil {
-					return "", err
-				}
-				t2, err := toFudoTimestamp(stringParam(params, "t2"))
+				t1, t2, err := dateParamsRange(params)
 				if err != nil {
 					return "", err
 				}
