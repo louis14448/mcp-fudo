@@ -37,10 +37,12 @@ type v1Sale struct {
 	total     float64
 	saleType  string
 	state     string
+	origin    string // delivery platform (uber_eats, rappi...), "" when none
 	discount  float64
 	payments  []v1Payment
 	items     []v1Line // canceled items dropped
-	rawItems  int      // items before dropping canceled ones
+	rawItems  int      // item references before dropping canceled ones
+	missing   int      // references FUDO did not include
 }
 
 type v1Payment struct {
@@ -70,9 +72,10 @@ func fetchV1Sales(ctx context.Context, client fudo.FudoClient, t1, t2 string, vi
 	for page := 1; page <= maxV1Pages; page++ {
 		data, err := client.Get(ctx, "/v1alpha1/sales", url.Values{
 			"filter[createdAt]": {filter},
-			"include":           {"items.product,items.subitems.product,payments.paymentMethod,discounts"},
-			"fields[sale]":      {"createdAt,closedAt,total,saleType,saleState,items,payments,discounts"},
+			"include":           {"items.product,items.subitems.product,payments.paymentMethod,discounts,orders"},
+			"fields[sale]":      {"createdAt,closedAt,total,saleType,saleState,items,payments,discounts,orders"},
 			"fields[product]":   {"name"},
+			"fields[order]":     {"origin"},
 			"sort":              {"id"},
 			"page[size]":        {strconv.Itoa(v1PageSize)},
 			"page[number]":      {strconv.Itoa(page)},
@@ -112,12 +115,22 @@ func decodeV1Sale(res jsonAPIResource, inc map[string]jsonAPIResource) *v1Sale {
 		saleType:  attrStr(a, "saleType"),
 		state:     attrStr(a, "saleState"),
 	}
-	for _, d := range related(res, "discounts", inc) {
+	rel := func(r jsonAPIResource, name string) []jsonAPIResource {
+		found, refs := related(r, name, inc)
+		s.missing += refs - len(found)
+		return found
+	}
+	for _, o := range rel(res, "orders") {
+		if origin := attrStr(o.Attributes, "origin"); origin != "" {
+			s.origin = origin
+		}
+	}
+	for _, d := range rel(res, "discounts") {
 		if d.Attributes["canceled"] == nil {
 			s.discount += attrNum(d.Attributes, "amount")
 		}
 	}
-	for _, p := range related(res, "payments", inc) {
+	for _, p := range rel(res, "payments") {
 		if p.Attributes["canceled"] != nil {
 			continue
 		}
@@ -128,14 +141,13 @@ func decodeV1Sale(res jsonAPIResource, inc map[string]jsonAPIResource) *v1Sale {
 		}
 		s.payments = append(s.payments, pay)
 	}
-	items := related(res, "items", inc)
-	s.rawItems = len(items)
-	for _, it := range items {
+	_, s.rawItems = related(res, "items", inc)
+	for _, it := range rel(res, "items") {
 		if it.Attributes["canceled"] != nil {
 			continue
 		}
 		line := decodeV1Line(it, inc)
-		for _, sub := range related(it, "subitems", inc) {
+		for _, sub := range rel(it, "subitems") {
 			if sub.Attributes["canceled"] == nil {
 				line.subitems = append(line.subitems, decodeV1Line(sub, inc))
 			}
@@ -163,18 +175,19 @@ func relRef(res jsonAPIResource, name string) string {
 }
 
 // related returns the included resources of a to-many relationship, in
-// order, skipping references FUDO did not include.
-func related(res jsonAPIResource, name string, inc map[string]jsonAPIResource) []jsonAPIResource {
-	refs, _ := res.Relationships[name].Data.([]any)
-	out := make([]jsonAPIResource, 0, len(refs))
-	for _, r := range refs {
+// order, and how many references it holds; references FUDO did not include
+// are skipped, so len(found) < refs reveals them.
+func related(res jsonAPIResource, name string, inc map[string]jsonAPIResource) (found []jsonAPIResource, refs int) {
+	list, _ := res.Relationships[name].Data.([]any)
+	out := make([]jsonAPIResource, 0, len(list))
+	for _, r := range list {
 		if m, ok := r.(map[string]any); ok {
-			if got, found := inc[jsonAPIKey(m)]; found {
+			if got, ok := inc[jsonAPIKey(m)]; ok {
 				out = append(out, got)
 			}
 		}
 	}
-	return out
+	return out, len(list)
 }
 
 func attrStr(a map[string]any, key string) string {
@@ -217,7 +230,12 @@ func leanSales(ctx context.Context, client fudo.FudoClient, q salesQuery) (strin
 	if err := fetchV1Sales(ctx, client, q.t1, q.t2, func(s *v1Sale) { all = append(all, s) }); err != nil {
 		return "", err
 	}
-	sort.Slice(all, func(i, j int) bool { return lessID(all[i].id, all[j].id) })
+	sort.SliceStable(all, func(i, j int) bool {
+		if !all[i].createdAt.Equal(all[j].createdAt) {
+			return all[i].createdAt.Before(all[j].createdAt)
+		}
+		return lessID(all[i].id, all[j].id)
+	})
 	out := make([]map[string]any, 0, len(all))
 	for _, s := range all {
 		if lean := leanV1Sale(s, q.product); lean != nil {
@@ -250,6 +268,12 @@ func leanV1Sale(s *v1Sale, filter string) map[string]any {
 	}
 	if s.state != "" && s.state != closedState {
 		out["state"] = s.state
+	}
+	if s.origin != "" {
+		out["origin"] = s.origin
+	}
+	if s.missing > 0 {
+		out["unresolved"] = s.missing // references FUDO did not include
 	}
 	if s.discount != 0 {
 		out["discount"] = round4(s.discount)
@@ -344,12 +368,13 @@ type aggRow struct {
 // aggregateSales totals the lines of closed sales by product and/or period
 // instead of listing tickets. quantity counts a product sold as a line,
 // subQuantity as a subitem of another line (modifier or combo part); amount
-// is quantity x price of both, before ticket discounts. tickets counts
+// is quantity x price of both (a line's price excludes its subitems, checked
+// live), before ticket discounts. tickets counts
 // distinct sales per row. Periods use the creation time, the field the API
 // filters on.
 func aggregateSales(ctx context.Context, client fudo.FudoClient, q salesQuery) (string, error) {
 	rows := map[string]*aggRow{}
-	tickets, skipped := 0, 0
+	tickets, skipped, missing := 0, 0, 0
 	add := func(saleID, period string, l v1Line, isSub bool) bool {
 		if !l.matches(q.product) {
 			return false
@@ -380,6 +405,7 @@ func aggregateSales(ctx context.Context, client fudo.FudoClient, q salesQuery) (
 	}
 
 	err := fetchV1Sales(ctx, client, q.t1, q.t2, func(s *v1Sale) {
+		missing += s.missing
 		if s.state != closedState {
 			skipped++
 			return
@@ -396,9 +422,6 @@ func aggregateSales(ctx context.Context, client fudo.FudoClient, q salesQuery) (
 		for _, it := range s.items {
 			if add(s.id, period, it, false) {
 				counted = true
-			}
-			if !q.byProd && q.product == "" {
-				continue // period totals count lines, not their subitems
 			}
 			for _, sub := range it.subitems {
 				if add(s.id, period, sub, true) {
@@ -460,6 +483,9 @@ func aggregateSales(ctx context.Context, client fudo.FudoClient, q salesQuery) (
 	}
 	if q.product != "" {
 		result["product"] = q.product
+	}
+	if missing > 0 {
+		result["unresolved"] = missing // references FUDO did not include: totals are short
 	}
 	if skipped > 0 {
 		result["skipped"] = skipped // sales not closed, or without a creation time

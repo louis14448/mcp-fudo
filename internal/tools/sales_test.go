@@ -258,7 +258,7 @@ func TestGetSales_leanShape(t *testing.T) {
 	out := callTool(t, salesDefs(client), "get_sales", map[string]any{"t1": "2026-11-26", "t2": "2026-11-26"})
 	want := `{"sales":[{"closedAt":"2026-11-27T00:17:04-03:00","id":161630,` +
 		`"lines":[{"count":1,"price":16900,"product":"LA PASSION XXL","sub":[{"count":1,"product":"MOUTARDE DE DIJON"},{"count":1,"price":500,"product":"EXTRA CHEDDAR"}]}],` +
-		`"payments":[{"amount":16900,"type":"Online ubereats"}],"total":16900,"type":"Delivery"}],"total":1}`
+		`"origin":"uber_eats","payments":[{"amount":17400,"type":"Online ubereats"}],"total":17400,"type":"Delivery"}],"total":1}`
 	if out != want {
 		t.Errorf("lean output\n got %s\nwant %s", out, want)
 	}
@@ -366,11 +366,11 @@ func TestGetSales_groupBy(t *testing.T) {
 			{"product": "COCA COLA", "quantity": 1.0, "amount": 1500.0, "tickets": 1.0},
 		}},
 		{"day", "", 3, []row{
-			{"day": "2026-05-29", "quantity": 4.0, "amount": 25490.0, "tickets": 2.0},
+			{"day": "2026-05-29", "quantity": 4.0, "subQuantity": 1.0, "amount": 25490.0, "tickets": 2.0},
 			{"day": "2026-06-01", "quantity": 2.0, "amount": 16000.0, "tickets": 1.0},
 		}},
 		{"week", "", 3, []row{
-			{"week": "2026-05-25", "quantity": 4.0, "amount": 25490.0, "tickets": 2.0},
+			{"week": "2026-05-25", "quantity": 4.0, "subQuantity": 1.0, "amount": 25490.0, "tickets": 2.0},
 			{"week": "2026-06-01", "quantity": 2.0, "amount": 16000.0, "tickets": 1.0},
 		}},
 		{"month", "tacos", 3, []row{
@@ -406,6 +406,48 @@ func TestGetSales_groupBy(t *testing.T) {
 				t.Errorf("rows\n got %v\nwant %v", rows, tc.rows)
 			}
 		})
+	}
+}
+
+// A line's price excludes its subitems (checked live), so a priced subitem
+// adds to the amount in every grouping, and the totals match the ticket.
+func TestGetSales_amountIncludesPricedSubitems(t *testing.T) {
+	client := newFixtureClient(t, nil)
+	for _, g := range []string{"day", "product"} {
+		out := callTool(t, salesDefs(client), "get_sales", map[string]any{"t1": "2026-11-26", "t2": "2026-11-26", "group_by": g})
+		var got struct{ Rows []map[string]any }
+		json.Unmarshal([]byte(out), &got)
+		var sum float64
+		for _, r := range got.Rows {
+			sum += r["amount"].(float64)
+		}
+		if sum != 17400 {
+			t.Errorf("group_by=%s: amounts sum to %v, want the ticket total 17400", g, sum)
+		}
+	}
+}
+
+func TestGetSales_reportsUnresolvedReferences(t *testing.T) {
+	doc := string(v1Doc(tSale{id: 1, created: "2026-05-01T16:00:00Z", lines: []tLine{ln(31, "TACOS M", 1, 7000)}}))
+	// Drop the included Item: the sale keeps a reference FUDO did not include.
+	var d map[string]any
+	json.Unmarshal([]byte(doc), &d)
+	var kept []any
+	for _, r := range d["included"].([]any) {
+		if r.(map[string]any)["type"] != "Item" {
+			kept = append(kept, r)
+		}
+	}
+	d["included"] = kept
+	b, _ := json.Marshal(d)
+	client := v1Mock(t, func(url.Values) ([]byte, error) { return b, nil })
+	got := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01", "group_by": "day"})
+	if got["unresolved"] != 1.0 || got["tickets"] != 0.0 {
+		t.Errorf("unresolved = %v, tickets = %v, want 1 and 0", got["unresolved"], got["tickets"])
+	}
+	lean := mustSales(t, client, map[string]any{"t1": "2026-05-01", "t2": "2026-05-01"})
+	if s := lean["sales"].([]any)[0].(map[string]any); s["unresolved"] != 1.0 {
+		t.Errorf("lean sale = %v, want unresolved 1", s)
 	}
 }
 
