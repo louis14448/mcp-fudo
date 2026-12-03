@@ -28,7 +28,7 @@ FudoClient (HTTP + JWT)
 
 | Tool | Description |
 |------|-------------|
-| `get_sales` | Full tickets with order lines, payments, and delivery data. |
+| `get_sales` | Compact tickets: type, total, payments with names, lines as product/count/price with their subitems (modifiers, combo parts). `product` filters by name (case-insensitive substring) and keeps only matching lines (`total` stays the ticket total), `limit` keeps the first N tickets (oldest first), `full=true` returns raw web-app tickets. With `group_by` (`product`, `day`, `week`, `month`, `product,day`, `product,week`, `product,month`) it returns totals of closed sales (quantity, subQuantity, grossAmount, tickets) instead: 24 months take about a minute. `quantity` counts a product sold as a line, `subQuantity` as a subitem of another line; `grossAmount` is quantity × price of both (a line's price excludes its subitems) before ticket discounts, so not net revenue (use `get_sales_summary` for revenue). An `unresolved` count flags references FUDO did not include. One call stops after 15 minutes. Periods use the ticket creation time. Max range: 31 days of tickets, 1,100 days with `group_by`. |
 | `get_stock_movements` | Stock movements with product/ingredient names and `saleId`. `summary=true` returns totals per product or ingredient. |
 | `get_tips` | Tips: id, amount, payment type name, date, `saleId`. |
 | `get_expenses` | Auto-paginated expenses (50/page). |
@@ -113,6 +113,11 @@ Enter your question (Ctrl+D to quit):
 ## Implementation notes
 
 **JWT auth** — obtained via `POST /authenticate`, stored in memory only, automatically refreshed on 401.
+Concurrent first calls share one login.
+
+**Rate limit** — every FUDO call is retried after HTTP 429 with backoff (5 s, 15 s, 30 s, 60 s, or `Retry-After` when longer), at most `http.max_retries` times and within `http.retry_budget_seconds` of total waiting per call (default 600 s). FUDO allows about 100 requests per 5 minutes per account, then asks to wait about 270 s.
+
+**Sales fetch** — compact tickets and `group_by` totals read the public API `/v1alpha1/sales` (JSON:API, 500 sales per page, filtered on `createdAt`, product and payment names included), with the same login token. `full=true` reads the web-app `/sales` (30 sales per page), one Santiago day at a time, 3 days in parallel.
 
 **Santiago timezone and date ranges** — dated tools take `t1` and `t2` as `YYYY-MM-DD`, both inclusive. They are converted to the UTC start of the day in `America/Santiago` (daylight saving aware: `T04:00:00.000Z` in winter, `T03:00:00.000Z` in summer); `t2` becomes the start of the day after it. The tz database is embedded with `time/tzdata`, so the binary needs no system zone files.
 

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"sync"
 	"time"
 	_ "time/tzdata" // America/Santiago without a system tz database
 )
@@ -9,15 +10,15 @@ import (
 // fudoTimeLayout is the UTC timestamp format FUDO expects in t1/t2 filters.
 const fudoTimeLayout = "2006-01-02T15:04:05.000Z"
 
-// santiagoLocation is the restaurant's zone. The time/tzdata import makes it
-// load on any system, so a failure here is a build defect.
-func santiagoLocation() *time.Location {
+// santiagoLocation is the restaurant's zone, loaded once. The time/tzdata
+// import makes it load on any system, so a failure here is a build defect.
+var santiagoLocation = sync.OnceValue(func() *time.Location {
 	loc, err := time.LoadLocation("America/Santiago")
 	if err != nil {
 		panic("embedded tz database lacks America/Santiago: " + err.Error())
 	}
 	return loc
-}
+})
 
 // parseDate parses a YYYY-MM-DD tool parameter.
 func parseDate(date string) (time.Time, error) {

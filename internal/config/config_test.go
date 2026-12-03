@@ -16,6 +16,7 @@ fudo:
 http:
   timeout_seconds: 30
   max_retries: 3
+  retry_budget_seconds: 90
 agent:
   openrouter_api_key: "key123"
   model: "qwen/qwen3-235b-a22b:free"
@@ -35,6 +36,9 @@ log_level: info
 	}
 	if cfg.HTTP.TimeoutSeconds != 30 {
 		t.Errorf("TimeoutSeconds = %d, want 30", cfg.HTTP.TimeoutSeconds)
+	}
+	if cfg.HTTP.MaxRetries != 3 || cfg.HTTP.RetryBudgetSeconds != 90 {
+		t.Errorf("retry = %d/%ds, want 3/90s", cfg.HTTP.MaxRetries, cfg.HTTP.RetryBudgetSeconds)
 	}
 	if cfg.Agent.Model != "qwen/qwen3-235b-a22b:free" {
 		t.Errorf("Model = %q, want qwen/qwen3-235b-a22b:free", cfg.Agent.Model)

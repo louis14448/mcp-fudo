@@ -5,7 +5,8 @@ fudo:
 
 http:
   timeout_seconds: 30
-  max_retries: 3
+  max_retries: 3            # retries after HTTP 429 (rate limit); 0 = default 3
+  retry_budget_seconds: 600 # total wait per call; FUDO asks ~270 s after ~100 requests
 
 agent:
   openrouter_api_key: ""
