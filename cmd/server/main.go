@@ -27,6 +27,7 @@ func main() {
 		cfg.Fudo.Login,
 		cfg.Fudo.Password,
 		time.Duration(cfg.HTTP.TimeoutSeconds)*time.Second,
+		fudo.WithRetry(cfg.HTTP.MaxRetries, time.Duration(cfg.HTTP.RetryBudgetSeconds)*time.Second),
 	)
 
 	s := server.NewMCPServer("mcp-fudo", "1.0.0", server.WithToolCapabilities(false))
