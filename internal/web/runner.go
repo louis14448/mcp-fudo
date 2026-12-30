@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"runtime/debug"
+	"strconv"
 	"sync"
 	"time"
 
@@ -46,7 +48,7 @@ type state struct {
 	Args      string        `json:"args"`
 	Outcome   string        `json:"outcome"`
 	Message   string        `json:"message"`
-	CostUSD   float64       `json:"cost_usd"`
+	CostUSD   *float64      `json:"cost_usd"` // null when unknown
 	Report    *report.Entry `json:"report"`
 }
 
@@ -103,6 +105,12 @@ func (r *runner) start(question, model string) error {
 	r.publish()
 	r.wg.Go(func() {
 		defer cancel()
+		defer func() { // a defect in one report must not end the app
+			if p := recover(); p != nil {
+				slog.Error("question crashed", "panic", p, "stack", string(debug.Stack()))
+				r.finish(outcomeFailed, "Une erreur interne a empêché la création du rapport. Le détail est dans le terminal.", nil, nil)
+			}
+		}()
 		r.run(ctx, question, model)
 	})
 	return nil
@@ -116,17 +124,17 @@ func (r *runner) run(ctx context.Context, question, model string) {
 		r.update(func(s *state) { s.Tool, s.Args, s.Calls = c.Tool, c.Args, c.Number })
 	})
 	slog.Info("question ended", "status", res.Status, "model", res.ModelID, "calls", len(res.Calls),
-		"cost_estimate_usd", res.CostUSD, "duration", res.EndedAt.Sub(res.StartedAt).Round(time.Second).String())
+		"cost_estimate_usd", costText(res.CostUSD), "duration", res.EndedAt.Sub(res.StartedAt).Round(time.Second).String())
 
-	switch res.Status {
-	case engine.Stopped:
+	switch saving := r.beginSaving(res.Status); {
+	case saving:
+	case res.Status != engine.Failed || r.stopping():
 		r.finish(outcomeStopped, "Question arrêtée. Aucun rapport n'a été créé.", res.CostUSD, nil)
 		return
-	case engine.Failed:
+	default:
 		r.finish(outcomeFailed, res.Reason, res.CostUSD, nil)
 		return
 	}
-	r.update(func(s *state) { s.Phase = phaseSaving })
 	t := trace(r.engine.Name(), question, model, res)
 	entry, err := r.store.Save(r.life, t, res.Content)
 	if err != nil {
@@ -135,6 +143,32 @@ func (r *runner) run(ctx context.Context, question, model string) {
 		return
 	}
 	r.finish(t.Status, res.Reason, res.CostUSD, &entry)
+}
+
+// beginSaving moves to the saving phase when there is a report to save and
+// Stop was not pressed in the meantime.
+func (r *runner) beginSaving(status engine.Status) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.state.Phase != phaseRunning || (status != engine.Complete && status != engine.Partial) {
+		return false
+	}
+	r.state.Phase = phaseSaving
+	r.publish()
+	return true
+}
+
+func (r *runner) stopping() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.state.Phase == phaseStopping
+}
+
+func costText(cost *float64) string {
+	if cost == nil {
+		return "unknown"
+	}
+	return strconv.FormatFloat(*cost, 'f', 4, 64)
 }
 
 func trace(engineName, question, model string, res engine.Result) report.Trace {
@@ -152,7 +186,7 @@ func trace(engineName, question, model string, res engine.Result) report.Trace {
 	return t
 }
 
-func (r *runner) finish(outcome, message string, cost float64, entry *report.Entry) {
+func (r *runner) finish(outcome, message string, cost *float64, entry *report.Entry) {
 	r.update(func(s *state) {
 		s.ElapsedMS = time.Since(r.started).Milliseconds()
 		s.Phase, s.Outcome, s.Message, s.CostUSD, s.Report = phaseIdle, outcome, message, cost, entry

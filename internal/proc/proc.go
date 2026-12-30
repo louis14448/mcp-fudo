@@ -16,6 +16,16 @@ func Isolate(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid = true
 }
 
+// DieWithParent ends cmd when this program dies without having stopped it.
+// The kernel ties this to the thread that starts cmd: the caller must hold
+// runtime.LockOSThread from before Start until after Wait.
+func DieWithParent(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
+}
+
 // Terminate asks the group of a started cmd to stop.
 func Terminate(cmd *exec.Cmd) { signal(cmd, syscall.SIGTERM) }
 

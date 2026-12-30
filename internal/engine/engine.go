@@ -52,7 +52,7 @@ type Result struct {
 	Content   *report.Content
 	Raw       json.RawMessage // Content as sent by the model
 	ModelID   string
-	CostUSD   float64 // estimate at API prices
+	CostUSD   *float64 // estimate at API prices, nil when the run was cut
 	Calls     []report.ToolCall
 	StartedAt time.Time
 	EndedAt   time.Time

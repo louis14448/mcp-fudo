@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -96,6 +97,7 @@ func (c *ClaudeCode) Run(ctx context.Context, req Request, onCall func(Call)) Re
 	start := time.Now()
 	s := newStream(onCall)
 	status, reason := c.run(ctx, req, s, start)
+	s.interrupt()
 	r := Result{
 		Status: status, Reason: reason, ModelID: s.modelID, CostUSD: s.cost,
 		Calls: s.calls, StartedAt: start, EndedAt: time.Now(),
@@ -140,6 +142,9 @@ func (c *ClaudeCode) run(ctx context.Context, req Request, s *stream, start time
 	cmd.Stderr = stderr
 	cmd.WaitDelay = time.Second
 	proc.Isolate(cmd)
+	proc.DieWithParent(cmd)
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	stdout, err := cmd.StdoutPipe()
 	if err == nil {
 		err = cmd.Start()
@@ -149,9 +154,8 @@ func (c *ClaudeCode) run(ctx context.Context, req Request, s *stream, start time
 		return Failed, "Claude Code n'a pas pu démarrer (commande « " + c.Command[0] + " »)."
 	}
 
-	stopped, stop := c.follow(ctx, req, s, start, cmd, stdout)
-	waitErr := cmd.Wait()
-	proc.End(cmd, time.Second)
+	defer proc.End(cmd, time.Second) // whatever claude left behind
+	stopped, stop, waitErr := follow(ctx, req, s, start, cmd, stdout)
 
 	switch {
 	case stopped:
@@ -168,9 +172,9 @@ func (c *ClaudeCode) run(ctx context.Context, req Request, s *stream, start time
 	return status, reason
 }
 
-// follow reads the events until claude closes its output. It ends the
-// process group when ctx is cancelled, at the time cap or on a halt.
-func (c *ClaudeCode) follow(ctx context.Context, req Request, s *stream, start time.Time, cmd *exec.Cmd, stdout io.ReadCloser) (stopped bool, stop *halt) {
+// follow reads the events and waits for the exit of claude. Until then, it
+// ends the process group when ctx is cancelled, at the time cap or on a halt.
+func follow(ctx context.Context, req Request, s *stream, start time.Time, cmd *exec.Cmd, stdout io.ReadCloser) (stopped bool, stop *halt, waitErr error) {
 	lines := make(chan []byte)
 	go func() {
 		defer close(lines)
@@ -196,10 +200,15 @@ func (c *ClaudeCode) follow(ctx context.Context, req Request, s *stream, start t
 			t.Stop()
 		}
 	}()
+	exited := make(chan error, 1)
 	end := func() {
 		ending = true
 		done = nil
-		proc.Terminate(cmd)
+		if stop != nil && stop.atOnce {
+			proc.Kill(cmd)
+		} else {
+			proc.Terminate(cmd)
+		}
 		kills = append(kills,
 			time.AfterFunc(stopGrace, func() { proc.Kill(cmd) }),
 			// A process that left the group could hold the output open.
@@ -209,7 +218,9 @@ func (c *ClaudeCode) follow(ctx context.Context, req Request, s *stream, start t
 		select {
 		case line, open := <-lines:
 			if !open {
-				return stopped, stop
+				lines = nil
+				go func() { exited <- cmd.Wait() }() // only once all is read
+				continue
 			}
 			if ending {
 				continue // drain
@@ -220,6 +231,8 @@ func (c *ClaudeCode) follow(ctx context.Context, req Request, s *stream, start t
 				// The answer is here: only the exit is still awaited.
 				timeCap.Reset(exitGrace)
 			}
+		case waitErr = <-exited:
+			return stopped, stop, waitErr
 		case <-done:
 			stopped = true
 			end()

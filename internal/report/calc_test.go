@@ -13,8 +13,11 @@ func plain(s string) string {
 }
 
 func TestSumAndChange(t *testing.T) {
-	if got := sum([]float64{1000, 2000.5, -0.5}); got != 3000 {
+	if got := sum([]*float64{num(1000), num(2000.5), num(-0.5)}); got == nil || *got != 3000 {
 		t.Errorf("sum = %v", got)
+	}
+	if got := sum([]*float64{num(1000), nil}); got != nil {
+		t.Errorf("sum with an unknown figure = %v, want none", *got)
 	}
 	for _, c := range []struct {
 		v, ref float64
@@ -86,12 +89,34 @@ func TestFormat(t *testing.T) {
 			t.Errorf("formatUnit(%v, %q) = %q, want %q", c.v, c.unit, got, c.want)
 		}
 	}
-	for v, want := range map[float64]string{0: "0", 20000: "20 k", 1500000: "1,5 M", -2e9: "-2 Md", 100: "100"} {
-		if got := plain(formatTick(v, true)); got != want {
-			t.Errorf("formatTick(%v) = %q, want %q", v, got, want)
+	for want, values := range map[string][]float64{
+		"0|2 500|5 000":         {0, 2500, 5000},
+		"0|10 k|20 k":           {0, 10000, 20000},
+		"0|0,5 M|1 M|1,5 M":     {0, 5e5, 1e6, 1.5e6},
+		"-2 Md|0|2 Md":          {-2e9, 0, 2e9},
+		"45 000 000|45 000 250": {45e6, 45000250},
+		"1,0002|1,0004|1,0006":  {1.0002, 1.0004, 1.0006},
+		"0|0,1|0,2|0,3":         {0, 0.1, 0.2, 0.30000000000000004},
+	} {
+		if got := plain(strings.Join(formatTicks(values), "|")); got != want {
+			t.Errorf("formatTicks(%v) = %q, want %q", values, got, want)
 		}
 	}
-	if got := plain(formatTick(2500, false)); got != "2 500" {
-		t.Errorf("formatTick = %q", got)
+}
+
+func TestTicks(t *testing.T) {
+	for _, c := range [][2]float64{
+		{12, 12.000000000000002}, {0.3, 0.30000000000000004}, {8541.666666666666, 8541.666666666668}, {-12.000000000000002, -12},
+		{5e-324, 5e-324}, {0, 5e-324}, {0, 0}, {5, 5}, {-1e15, 1e15}, {1e15 - 1, 1e15}, {0, 1e-9}, {999999, 1000001},
+	} {
+		got := ticks(c[0], c[1])
+		if len(got) < 2 || len(got) > 8 || got[0] > c[0] || got[len(got)-1] < c[1] {
+			t.Errorf("ticks(%v, %v) = %v", c[0], c[1], got)
+		}
+		for i := 1; i < len(got); i++ {
+			if got[i] <= got[i-1] {
+				t.Errorf("ticks(%v, %v) do not grow: %v", c[0], c[1], got)
+			}
+		}
 	}
 }

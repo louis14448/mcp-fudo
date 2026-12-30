@@ -27,7 +27,9 @@ func TestSchemaIsValidJSON(t *testing.T) {
 }
 
 func TestParseContent_InvalidAnswer(t *testing.T) {
-	for _, raw := range []string{``, `[]`, `"x"`, `{"title":"T","blocks":[]}`, `{"title":3,"complete":true}`} {
+	for _, raw := range []string{``, `[]`, `"x"`, `{"title":"T","blocks":[]}`, `{"title":3,"complete":true}`,
+		`{"complete":true}`, `{"title":"T","period":"P","summary":"S","complete":true,"blocks":null,"notes":[]}`,
+		`{"title":"T","period":"P","summary":" ","complete":true,"blocks":[],"notes":[]}`} {
 		if _, err := ParseContent([]byte(raw)); err == nil {
 			t.Errorf("%q accepted", raw)
 		}
@@ -58,6 +60,7 @@ func TestBlockChecks(t *testing.T) {
 		"kpi without value":       `{"type":"kpi","items":[{"label":"a","values":[],"unit":""}]}`,
 		"kpi without label":       `{"type":"kpi","items":[{"label":" ","values":[1],"unit":""}]}`,
 		"kpi huge number":         `{"type":"kpi","items":[{"label":"a","values":[1e300],"unit":""}]}`,
+		"derived stray reference": `{"type":"table","heading":"H","columns":[{"name":"a","unit":""}],"rows":[[1]],"derived":[{"name":"d","kind":"change_pct","column":0,"reference":9}]}`,
 		"kpi empty reference":     `{"type":"kpi","items":[{"label":"a","values":[1],"unit":"","reference":{"label":"r","values":[]}}]}`,
 		"table without title":     `{"type":"table","columns":[{"name":"a","unit":""}],"rows":[["x"]]}`,
 		"table without rows":      `{"type":"table","heading":"H","columns":[{"name":"a","unit":""}],"rows":[]}`,

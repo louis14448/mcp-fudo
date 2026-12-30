@@ -9,12 +9,17 @@ import (
 // unknown is shown for a figure that cannot be computed.
 const unknown = "n/d"
 
-func sum(values []float64) float64 {
+// sum adds up values. It has no value when one of them is unknown: the sum of
+// the others would look like a real total.
+func sum(values []*float64) *float64 {
 	var s float64
 	for _, v := range values {
-		s += v
+		if v == nil {
+			return nil
+		}
+		s += *v
 	}
-	return s
+	return &s
 }
 
 // change is the change in % from ref to v. It has no value when ref is zero.
@@ -35,17 +40,13 @@ func share(v, total float64) *float64 {
 	return &s
 }
 
-// columnTotal adds up column i. It has no value when a cell is not a number:
-// the sum of the other cells would look like a real total.
+// columnTotal adds up column i, a cell that is not a number being unknown.
 func columnTotal(rows [][]Cell, i int) *float64 {
-	var total float64
-	for _, row := range rows {
-		if row[i].Number == nil {
-			return nil
-		}
-		total += *row[i].Number
+	values := make([]*float64, len(rows))
+	for r, row := range rows {
+		values[r] = row[i].Number
 	}
-	return &total
+	return sum(values)
 }
 
 // derive computes one derived figure from the values of its columns.
@@ -137,20 +138,49 @@ func formatChange(c *float64) string {
 	return s + noBreak + "%"
 }
 
-// formatTick writes an axis value; compact uses k and M.
-func formatTick(v float64, compact bool) string {
-	suffix := ""
-	if compact && v != 0 {
-		switch a := math.Abs(v); {
-		case a >= 1e9:
-			v, suffix = v/1e9, noBreak+"Md"
-		case a >= 1e6:
-			v, suffix = v/1e6, noBreak+"M"
-		case a >= 1e3:
-			v, suffix = v/1e3, noBreak+"k"
+// formatTicks writes the values of an axis in one style. Large values use k,
+// M or Md, unless that would need more than two decimals.
+func formatTicks(values []float64) []string {
+	top, step := 0.0, math.Inf(1)
+	for i, v := range values {
+		top = max(top, math.Abs(v))
+		if i > 0 {
+			step = min(step, v-values[i-1])
 		}
 	}
-	s := groupDigits(v, 3)
-	s = strings.TrimRight(strings.TrimRight(s, "0"), ",")
-	return s + suffix
+	scale, suffix := 1.0, ""
+	for _, s := range []struct {
+		from, scale float64
+		suffix      string
+	}{{1e9, 1e9, "Md"}, {1e6, 1e6, "M"}, {1e4, 1e3, "k"}} {
+		if top >= s.from {
+			if decimalsOf(step/s.scale) <= 2 {
+				scale, suffix = s.scale, noBreak+s.suffix
+			}
+			break
+		}
+	}
+	decimals := decimalsOf(step / scale)
+	out := make([]string, len(values))
+	for i, v := range values {
+		s := groupDigits(v/scale, decimals)
+		if decimals > 0 {
+			s = strings.TrimRight(strings.TrimRight(s, "0"), ",")
+		}
+		if v != 0 {
+			s += suffix
+		}
+		out[i] = s
+	}
+	return out
+}
+
+// decimalsOf is the number of decimals needed to write step exactly.
+func decimalsOf(step float64) int {
+	for d := range 12 {
+		if x := step * math.Pow(10, float64(d)); math.Abs(x-math.Round(x)) < 1e-6*x {
+			return d
+		}
+	}
+	return 12
 }

@@ -20,6 +20,7 @@ button:disabled, textarea:disabled, select:disabled { opacity: .55; cursor: defa
 #progress { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 #step { overflow-wrap: anywhere; }
 #counters, #detail, #empty, .date { color: var(--soft); font-size: 14px; font-variant-numeric: tabular-nums; }
+#offline { margin-top: 16px; color: var(--bad); }
 #outcome { border-left-width: 4px; }
 #outcome.failed { border-left-color: var(--bad); }
 #outcome.partial { border-left-color: var(--warn); }

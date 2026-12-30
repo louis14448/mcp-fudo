@@ -30,8 +30,8 @@ func TestMain(m *testing.M) {
 }
 
 const (
-	initEvent = `{"type":"system","subtype":"init","apiKeySource":"none","model":"claude-x","tools":["StructuredOutput","mcp__fudo__get_sales"],"mcp_servers":[{"name":"fudo","status":"connected"}]}`
-	answerOK  = `{"title":"Ventes","period":"2026","summary":"S","complete":true,"blocks":[],"notes":[]}`
+	initLine = `{"type":"system","subtype":"init","apiKeySource":"none","model":"claude-x","tools":["StructuredOutput","mcp__fudo__get_sales"],"mcp_servers":[{"name":"fudo","status":"connected"}]}`
+	answerOK = `{"title":"Ventes","period":"2026","summary":"S","complete":true,"blocks":[],"notes":[]}`
 )
 
 func callEvent(turn, id string) string {
@@ -50,33 +50,37 @@ func success(answer string) string {
 // scripts are the runs that simply print events. The last field of an exit
 // other than 0 is written as "exit N".
 var scripts = map[string][]string{
-	"complete": {initEvent, "not json", callEvent("m1", "a"), resultEvent("a", "bad argument", true), callEvent("m2", "b"), resultEvent("b", "{}", false), success(answerOK)},
-	"missing":  {initEvent, callEvent("m1", "a"), resultEvent("a", "{}", false), success(strings.Replace(answerOK, "true", "false", 1))},
-	"soft-limit": {initEvent, callEvent("m1", "a"), resultEvent("a", "{}", false), callEvent("m2", "b"), callEvent("m2", "c"),
+	"complete": {initLine, "not json", callEvent("m1", "a"), resultEvent("a", "bad argument", true), callEvent("m2", "b"), resultEvent("b", "{}", false), success(answerOK)},
+	"missing":  {initLine, callEvent("m1", "a"), resultEvent("a", "{}", false), success(strings.Replace(answerOK, "true", "false", 1))},
+	"soft-limit": {initLine, callEvent("m1", "a"), resultEvent("a", "{}", false), callEvent("m2", "b"), callEvent("m2", "c"),
 		resultEvent("b", tools.MarkerCalls+" stop", true), resultEvent("c", tools.MarkerCalls+" stop", true),
 		callEvent("m3", "d"), callEvent("m3", "e"), resultEvent("d", tools.MarkerCalls, true), resultEvent("e", tools.MarkerCalls, true), success(answerOK)},
-	"marker-in-data": {initEvent, callEvent("m1", "a"), resultEvent("a", tools.MarkerCalls, false), success(answerOK)},
-	"cost":           {initEvent, callEvent("m1", "a"), resultEvent("a", "{}", false), `{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":1.01}`, "exit 1"},
-	"crash":          {initEvent, callEvent("m1", "a"), resultEvent("a", "{}", false), "exit 2"},
+	"marker-in-data": {initLine, callEvent("m1", "a"), resultEvent("a", tools.MarkerCalls, false), success(answerOK)},
+	"cost":           {initLine, callEvent("m1", "a"), resultEvent("a", "{}", false), `{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":1.01}`, "exit 1"},
+	"crash":          {initLine, callEvent("m1", "a"), resultEvent("a", "{}", false), "exit 2"},
 	"crash-at-once":  {"exit 2"},
-	"no-data":        {initEvent, success(answerOK)},
-	"fudo-refused":   {initEvent, callEvent("m1", "a"), resultEvent("a", "fudo: authenticate returned 401", true), success(answerOK)},
-	"bad-answer":     {initEvent, callEvent("m1", "a"), resultEvent("a", "{}", false), success(`{"title":3}`)},
-	"logged-out":     {initEvent, `{"type":"assistant","error":"authentication_failed","message":{"id":"m","content":[{"type":"text","text":"Not logged in"}]}}`, `{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}`, "exit 1"},
-	"usage-limit":    {initEvent, `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":false}}`, `{"type":"result","subtype":"success","is_error":true,"result":"limit"}`, "exit 1"},
+	"no-data":        {initLine, success(answerOK)},
+	"fudo-refused":   {initLine, callEvent("m1", "a"), resultEvent("a", "fudo: authenticate returned 401", true), success(answerOK)},
+	"bad-answer":     {initLine, callEvent("m1", "a"), resultEvent("a", "{}", false), success(`{"title":3}`)},
+	"logged-out":     {initLine, `{"type":"assistant","error":"authentication_failed","message":{"id":"m","content":[{"type":"text","text":"Not logged in"}]}}`, `{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}`, "exit 1"},
+	"no-init":        {callEvent("m1", "a"), resultEvent("a", "{}", false), success(answerOK)},
+	"usage-limit":    {initLine, `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":false}}`, `{"type":"result","subtype":"success","is_error":true,"result":"limit"}`, "exit 1"},
 }
 
 // hanging runs print events, start a child, then wait for a signal.
 var hanging = map[string][]string{
-	"hang":          {initEvent, callEvent("m1", "a"), resultEvent("a", "{}", false)},
-	"hang-stubborn": {initEvent}, // ignores SIGTERM
-	"api-key":       {strings.Replace(initEvent, `"none"`, `"ANTHROPIC_API_KEY"`, 1)},
+	"hang":          {initLine, callEvent("m1", "a"), resultEvent("a", "{}", false)},
+	"hang-stubborn": {initLine}, // ignores SIGTERM
+	"api-key":       {strings.Replace(initLine, `"none"`, `"ANTHROPIC_API_KEY"`, 1)},
 	"no-key-field":  {`{"type":"system","subtype":"init","tools":[]}`},
-	"overage":       {initEvent, `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","isUsingOverage":true}}`},
-	"foreign-tool":  {strings.Replace(initEvent, `"StructuredOutput"`, `"Bash"`, 1)},
-	"foreign-mcp":   {strings.Replace(initEvent, `"name":"fudo"`, `"name":"other"`, 1)},
-	"server-down":   {strings.Replace(initEvent, `"connected"`, `"failed"`, 1)},
-	"insists": {initEvent, callEvent("m1", "a"), resultEvent("a", tools.MarkerDeadline, true),
+	"overage":       {initLine, `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","isUsingOverage":true}}`},
+	"foreign-tool":  {strings.Replace(initLine, `"StructuredOutput"`, `"Bash"`, 1)},
+	"foreign-mcp":   {strings.Replace(initLine, `"name":"fudo"`, `"name":"other"`, 1)},
+	"odd-init":      {strings.Replace(initLine, `"tools":["StructuredOutput","mcp__fudo__get_sales"]`, `"tools":[{"name":"x"}]`, 1)},
+	"odd-overage":   {initLine, `{"type":"rate_limit_event","rate_limit_info":{"status":3,"isUsingOverage":true}}`},
+	"closes-output": {initLine},
+	"server-down":   {strings.Replace(initLine, `"connected"`, `"failed"`, 1)},
+	"insists": {initLine, callEvent("m1", "a"), resultEvent("a", tools.MarkerDeadline, true),
 		callEvent("m2", "b"), callEvent("m2", "c"), resultEvent("b", tools.MarkerDeadline, true), resultEvent("c", tools.MarkerDeadline, true), callEvent("m3", "d")},
 }
 
@@ -101,6 +105,9 @@ func fakeClaude(mode, dir string, args []string) {
 		_ = os.WriteFile(filepath.Join(dir, "child"), []byte(strconv.Itoa(child.Process.Pid)), 0o600)
 		for _, e := range events {
 			fmt.Println(e)
+		}
+		if mode == "closes-output" {
+			_ = os.Stdout.Close()
 		}
 		time.Sleep(60 * time.Second)
 		return
@@ -176,6 +183,7 @@ func TestRun_Outcomes(t *testing.T) {
 		{"bad-answer", Failed, false, "format attendu"},
 		{"logged-out", Failed, false, "pas connecté"},
 		{"usage-limit", Failed, false, "limite d'utilisation"},
+		{"no-init", Failed, false, "format inconnu"},
 	} {
 		t.Run(c.mode, func(t *testing.T) {
 			t.Parallel()
@@ -195,7 +203,7 @@ func TestRun_RecordsCalls(t *testing.T) {
 	if len(r.calls) != 2 || r.calls[1].Number != 2 || r.calls[1].Args != "t1=2026-01-01" {
 		t.Errorf("progress = %+v", r.calls)
 	}
-	if r.CostUSD != 0.12 || r.ModelID != "claude-x" || string(r.Raw) != answerOK {
+	if r.CostUSD == nil || *r.CostUSD != 0.12 || r.ModelID != "claude-x" || string(r.Raw) != answerOK {
 		t.Errorf("result = %+v", r.Result)
 	}
 }
@@ -213,6 +221,8 @@ func TestRun_HaltsKillTheGroup(t *testing.T) {
 		{"foreign-tool", Failed, "outil non prévu"},
 		{"foreign-mcp", Failed, "serveur MCP non prévu"},
 		{"server-down", Failed, "mcp-fudo-server"},
+		{"odd-init", Failed, "format inconnu"},
+		{"odd-overage", Failed, "format inconnu"},
 		{"insists", Partial, "continué à demander"},
 	} {
 		t.Run(c.mode, func(t *testing.T) {
@@ -225,13 +235,19 @@ func TestRun_HaltsKillTheGroup(t *testing.T) {
 				t.Errorf("took %s", r.took)
 			}
 			r.childGone(t)
+			if c.mode == "insists" {
+				last := r.Calls[len(r.Calls)-1]
+				if !last.Error || !last.Interrupted || r.Calls[0].Interrupted || r.CostUSD != nil {
+					t.Errorf("calls = %+v, cost = %v", r.Calls, r.CostUSD)
+				}
+			}
 		})
 	}
 }
 
 func TestRun_TimeCap(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"hang", "hang-stubborn"} {
+	for _, mode := range []string{"hang", "hang-stubborn", "closes-output"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			r := runFake(t, context.Background(), mode, func(req *Request) { req.MaxTime = time.Second })
@@ -245,7 +261,7 @@ func TestRun_TimeCap(t *testing.T) {
 
 func TestRun_Stop(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"hang", "hang-stubborn"} {
+	for _, mode := range []string{"hang", "hang-stubborn", "closes-output"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)

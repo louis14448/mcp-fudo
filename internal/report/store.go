@@ -45,6 +45,7 @@ func (s *Store) Prepare() error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
+	s.removeLeftovers()
 	f, err := os.CreateTemp(s.dir, tempPrefix)
 	if err != nil {
 		return err
@@ -52,7 +53,25 @@ func (s *Store) Prepare() error {
 	return errors.Join(f.Close(), os.Remove(f.Name()))
 }
 
-const tempPrefix = ".tmp-"
+// removeLeftovers deletes the temporary files of an app that was killed
+// while saving: they may hold report data and are never listed.
+func (s *Store) removeLeftovers() {
+	files, err := os.ReadDir(s.dir)
+	if err != nil {
+		return
+	}
+	for _, f := range files {
+		info, err := f.Info()
+		if err == nil && f.Type().IsRegular() && strings.HasPrefix(f.Name(), tempPrefix) && time.Since(info.ModTime()) > leftoverAge {
+			_ = os.Remove(filepath.Join(s.dir, f.Name()))
+		}
+	}
+}
+
+const (
+	tempPrefix  = ".tmp-fudo-"
+	leftoverAge = time.Hour // far above the time of a save
+)
 
 // Save writes the files of one report. The HTML file is written first and
 // kept whatever happens to the PDF. The trace comes last: a report is listed

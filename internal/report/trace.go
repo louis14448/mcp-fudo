@@ -21,6 +21,8 @@ type ToolCall struct {
 	Args       map[string]any `json:"arguments"`
 	DurationMS int64          `json:"duration_ms"`
 	Error      bool           `json:"error"`
+	// Interrupted is an error too: the run ended before the result came.
+	Interrupted bool `json:"interrupted,omitempty"`
 }
 
 // ArgsText writes the arguments on one line, in a stable order.
@@ -48,7 +50,7 @@ type Trace struct {
 	EndedAt       time.Time       `json:"ended_at"`
 	Status        string          `json:"status"`
 	PartialReason string          `json:"partial_reason,omitempty"`
-	CostUSD       float64         `json:"cost_estimate_usd"`
+	CostUSD       *float64        `json:"cost_estimate_usd"` // null when the run was cut
 	ToolCalls     []ToolCall      `json:"tool_calls"`
 	Content       json.RawMessage `json:"content"` // null for a report without an answer
 	PDF           PDFStatus       `json:"pdf"`

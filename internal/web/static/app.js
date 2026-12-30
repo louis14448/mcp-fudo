@@ -64,6 +64,7 @@ function fileLinks(report) {
 }
 
 function showOutcome(kind, message, detail) {
+  document.querySelectorAll("#outcome .files").forEach((old) => old.remove());
   $("outcome").className = kind;
   $("message").textContent = message;
   $("detail").textContent = detail;
@@ -72,7 +73,7 @@ function showOutcome(kind, message, detail) {
 
 function finished() {
   const detail = ["Durée " + clock(state.elapsed_ms)];
-  if (state.cost_usd) {
+  if (state.cost_usd !== null) {
     const cost = state.cost_usd < 0.01 ? "moins de 0,01" :
       state.cost_usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     detail.push("coût estimé : " + cost + " USD (équivalent au tarif API, pas une facture)");
@@ -83,7 +84,6 @@ function finished() {
   line.append("Ouvrir « " + state.report.title + " » : ");
   fileLinks(state.report).forEach((l, i) => line.append(i ? " · " : "", l));
   $("detail").before(line);
-  document.querySelectorAll("#outcome .files").forEach((old) => old.remove());
   line.className = "files";
   if (!state.report.pdf) {
     $("detail").textContent += " · PDF non créé : " + state.report.pdf_error +
@@ -123,7 +123,6 @@ function receive(next) {
   if (busy) {
     $("outcome").hidden = true;
   } else if (state.outcome && (first || wasBusy)) {
-    document.querySelectorAll("#outcome .files").forEach((old) => old.remove());
     finished();
   }
   show();
@@ -171,12 +170,7 @@ $("stop").addEventListener("click", async () => {
 
 const events = new EventSource("/api/events");
 events.onmessage = (event) => receive(JSON.parse(event.data));
-events.onerror = () => {
-  $("counters").textContent = "";
-  showOutcome("failed", "Connexion perdue avec l'application. Si elle est arrêtée, relance mcp-fudo-web.", "");
-};
-events.onopen = () => {
-  if ($("message").textContent.startsWith("Connexion perdue")) $("outcome").hidden = true;
-};
+events.onerror = () => { $("offline").hidden = false; };
+events.onopen = () => { $("offline").hidden = true; };
 
 setInterval(tick, 1000);

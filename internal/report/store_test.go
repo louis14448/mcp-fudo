@@ -12,7 +12,7 @@ import (
 )
 
 // fakeChrome writes a small PDF to the --print-to-pdf path.
-var fakeChrome = []string{"sh", "-c", `for a in "$@"; do case "$a" in --print-to-pdf=*) printf '%%PDF-1.4 x' > "${a#--print-to-pdf=}";; esac; done`, "chrome"}
+var fakeChrome = []string{"sh", "-c", `for a in "$@"; do case "$a" in --print-to-pdf=*) printf '%%PDF-1.4 x %%%%EOF' > "${a#--print-to-pdf=}";; esac; done`, "chrome"}
 
 func save(t *testing.T, s *Store, tr Trace) Entry {
 	t.Helper()
@@ -111,6 +111,8 @@ func TestStore_PDFFailureKeepsTheHTML(t *testing.T) {
 		"failure":         {"false"},
 		"no file":         {"true"},
 		"not a PDF":       {"sh", "-c", `for a in "$@"; do case "$a" in --print-to-pdf=*) echo no > "${a#--print-to-pdf=}";; esac; done`, "chrome"},
+		"cut PDF":         {"sh", "-c", `for a in "$@"; do case "$a" in --print-to-pdf=*) echo %PDF-1.4 > "${a#--print-to-pdf=}";; esac; done`, "chrome"},
+		"crash after":     append([]string{"sh", "-c", fakeChrome[2] + "; exit 3"}, "chrome"),
 		"timeout":         {"sh", "-c", "sleep 30 & wait", "chrome"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -133,6 +135,23 @@ func TestStore_PDFFailureKeepsTheHTML(t *testing.T) {
 				t.Errorf("list = %+v, %v", list, err)
 			}
 		})
+	}
+}
+
+func TestStore_PrepareRemovesOnlyOldLeftovers(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	for name, age := range map[string]time.Time{tempPrefix + "old": old, tempPrefix + "new.pdf": time.Now(), "mine.txt": old, ".tmp-other": old} {
+		path := filepath.Join(dir, name)
+		if err := errors.Join(os.WriteFile(path, nil, 0o600), os.Chtimes(path, age, age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := NewStore(dir, fakeChrome).Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := names(t, dir), tempPrefix+"new.pdf .tmp-other mine.txt"; got != want {
+		t.Errorf("files = %s, want %s", got, want)
 	}
 }
 

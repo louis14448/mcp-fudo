@@ -105,7 +105,10 @@ func callsSection(calls []ToolCall) section {
 	table := &tableView{Head: []cellView{{Text: "Outil"}, {Text: "Paramètres"}, {Text: "Résultat"}}}
 	for _, c := range calls {
 		outcome := "reçu"
-		if c.Error {
+		switch {
+		case c.Interrupted:
+			outcome = "interrompu"
+		case c.Error:
 			outcome = "échec"
 		}
 		table.Rows = append(table.Rows, []cellView{{Text: c.Name}, {Text: c.ArgsText()}, {Text: outcome}})
@@ -134,7 +137,7 @@ func viewBlock(b Block) section {
 		s.Unit = b.Unit
 		c := drawChart(b)
 		s.Chart = &c
-		if !c.Labelled || longestLabel(b.Labels) > rowLabelMax { // values or names are missing
+		if !c.Labelled || c.NamesCut { // values or names are missing
 			s.Table = chartTable(b)
 			s.Long = len(b.Labels) > longTable
 		}
@@ -143,11 +146,17 @@ func viewBlock(b Block) section {
 }
 
 func viewKPI(k KPI) kpiView {
+	show := func(v *float64) string {
+		if v == nil {
+			return unknown
+		}
+		return formatUnit(*v, k.Unit)
+	}
 	v := sum(k.Values)
-	out := kpiView{Label: k.Label, Value: formatUnit(v, k.Unit)}
+	out := kpiView{Label: k.Label, Value: show(v)}
 	if k.Reference != nil {
 		ref := sum(k.Reference.Values)
-		out.Reference = fmt.Sprintf("%s par rapport à %s (%s)", formatChange(change(v, ref)), k.Reference.Label, formatUnit(ref, k.Unit))
+		out.Reference = fmt.Sprintf("%s par rapport à %s (%s)", formatChange(derive(KindChange, v, ref, nil)), k.Reference.Label, show(ref))
 	}
 	return out
 }
@@ -202,7 +211,7 @@ func viewTable(b Block) *tableView {
 
 	derived := func(d Derived, value func(int) *float64) cellView {
 		var ref *float64
-		if d.Reference != nil {
+		if d.Kind != KindShare { // a share has no reference, whatever the model sent
 			ref = value(*d.Reference)
 		}
 		v := derive(d.Kind, value(d.Column), ref, totals[d.Column])
@@ -254,7 +263,7 @@ func viewTable(b Block) *tableView {
 			}
 		}
 		for _, d := range b.Derived {
-			if !b.Columns[d.Column].Total || (d.Reference != nil && d.Kind != KindShare && !b.Columns[*d.Reference].Total) {
+			if !b.Columns[d.Column].Total || (d.Kind != KindShare && !b.Columns[*d.Reference].Total) {
 				t.Total = append(t.Total, cellView{Number: true})
 				continue
 			}

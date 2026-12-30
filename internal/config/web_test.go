@@ -110,6 +110,23 @@ func TestSplitCommand(t *testing.T) {
 	}
 }
 
+func TestCommand(t *testing.T) {
+	t.Setenv("HOME", "/home/x")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{
+		"claude --x": "claude", "~/.local/bin/claude": "/home/x/.local/bin/claude", "./claude": filepath.Join(cwd, "claude"), "/opt/claude": "/opt/claude",
+	} {
+		if got, err := Command(in); err != nil || got[0] != want {
+			t.Errorf("Command(%q) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+}
+
 func TestExpandHome(t *testing.T) {
 	t.Setenv("HOME", "/home/x")
 	for in, want := range map[string]string{"~": "/home/x", "~/a": "/home/x/a", "/b": "/b", "~other/a": "~other/a"} {

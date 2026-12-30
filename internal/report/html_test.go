@@ -3,8 +3,10 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +157,92 @@ func TestWriteHTML_NoExternalReference(t *testing.T) {
 	}
 }
 
+func TestWriteHTML_ShareIgnoresItsReference(t *testing.T) {
+	for _, ref := range []string{"-1", "0", "2", "99"} {
+		b := block(t, `{"type":"table","heading":"H","columns":[{"name":"a","unit":""},{"name":"b","unit":"","total":true}],"rows":[["x",1],["y",3]],"derived":[{"name":"p","kind":"share","column":1,"reference":`+ref+`}]}`)
+		if got := plain(render(t, testTrace(), &Content{Blocks: []Block{b}})); !strings.Contains(got, "25,0 %") || !strings.Contains(got, "100,0 %") {
+			t.Errorf("reference %s: share missing, problem %q", ref, b.Problem)
+		}
+	}
+}
+
+func TestWriteHTML_UnknownKPI(t *testing.T) {
+	b := block(t, `{"type":"kpi","items":[{"label":"CA","values":[null],"unit":"CLP","reference":{"label":"avant","values":[5]}}]}`)
+	got := plain(render(t, testTrace(), &Content{Blocks: []Block{b}}))
+	if !strings.Contains(got, `"figure">n/d<`) || !strings.Contains(got, "n/d par rapport à avant (5 CLP)") {
+		t.Error("an unknown figure must read n/d")
+	}
+}
+
+// chartBlock returns a chart of n labels of the given width.
+func chartBlock(kind string, series, n, width int) Block {
+	b := Block{Type: kind, Heading: "H"}
+	for i := range n {
+		b.Labels = append(b.Labels, fmt.Sprintf("%0*d", width, i))
+	}
+	for s := range series {
+		values := make([]*float64, n)
+		for i := range values {
+			values[i] = num(float64(100 + i))
+		}
+		b.Series = append(b.Series, Series{Name: fmt.Sprint(s), Values: values})
+	}
+	return b
+}
+
+func TestChart_EveryLabelIsShownOrInTheTable(t *testing.T) {
+	for _, kind := range []string{"bars", "line"} {
+		for _, n := range []int{1, 5, 12, 14, 31, 60} {
+			for _, width := range []int{2, 5, 12, 20, 40} {
+				b := chartBlock(kind, 1, n, width)
+				s := viewBlock(b)
+				written := 0
+				for _, l := range s.Chart.Texts {
+					if slices.Contains(b.Labels, l.Text) {
+						written++
+					}
+				}
+				if s.Table == nil && written < n {
+					t.Errorf("%s, %d labels of %d: %d written and no table", kind, n, width, written)
+				}
+			}
+		}
+	}
+}
+
+func TestDrawColumns_GroupsDoNotOverlap(t *testing.T) {
+	for series := 1; series <= maxSeries; series++ {
+		for _, n := range []int{1, 12, 31, 53, 60} {
+			c := drawChart(chartBlock("bars", series, n, 2))
+			spans := make([][2]float64, n) // of the group of each label
+			for i, bar := range c.Bars {
+				var x, y0, y1 float64
+				if _, err := fmt.Sscanf(bar.Path, "M%f %fV%fQ", &x, &y0, &y1); err != nil {
+					t.Fatal(err)
+				}
+				label := i % n
+				if spans[label][0] == 0 {
+					spans[label][0] = x
+				}
+				spans[label][1] = x
+			}
+			for i := 1; i < n; i++ {
+				if spans[i][0] <= spans[i-1][1] {
+					t.Fatalf("%d series, %d labels: group %d starts at %v, before the last bar of the former at %v", series, n, i, spans[i][0], spans[i-1][1])
+				}
+			}
+		}
+	}
+}
+
+func TestDrawLines_IsolatedPointHasADot(t *testing.T) {
+	b := chartBlock("line", 1, 40, 2)
+	b.Series[0].Values[9], b.Series[0].Values[11] = nil, nil
+	if c := drawChart(b); len(c.Dots) != 1 {
+		t.Errorf("%d dots, want 1", len(c.Dots))
+	}
+}
+
 func TestDrawChart_StaysInside(t *testing.T) {
 	for _, b := range parse(t, sample).Blocks {
 		if b.Type != "bars" && b.Type != "line" {
@@ -177,7 +265,7 @@ func TestDrawChart_StaysInside(t *testing.T) {
 }
 
 func TestDrawChart_ExtremeValues(t *testing.T) {
-	for _, values := range []string{"[0]", "[5]", "[-5]", "[1e15]", "[1e-9]", "[0.1,null,-0.1]", "[1000001,1000002]"} {
+	for _, values := range []string{"[0]", "[5]", "[-5]", "[1e15]", "[1e-9]", "[0.1,null,-0.1]", "[1000001,1000002]", "[12,12.000000000000002]", "[5e-324]", "[5e-324,1e15]"} {
 		for _, kind := range []string{"bars", "line"} {
 			n := strings.Count(values, ",") + 1
 			labels, _ := json.Marshal(strings.Fields(strings.Repeat("x ", n)))

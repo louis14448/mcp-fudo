@@ -54,14 +54,14 @@ type Block struct {
 // KPI is a key figure: the sum of Values, with an optional reference.
 type KPI struct {
 	Label     string     `json:"label"`
-	Values    []float64  `json:"values"`
+	Values    []*float64 `json:"values"` // nil is an unknown figure
 	Unit      string     `json:"unit"`
 	Reference *Reference `json:"reference"`
 }
 
 type Reference struct {
-	Label  string    `json:"label"`
-	Values []float64 `json:"values"`
+	Label  string     `json:"label"`
+	Values []*float64 `json:"values"`
 }
 
 type Column struct {
@@ -129,40 +129,44 @@ const (
 // the expected shape is an error.
 func ParseContent(raw []byte) (*Content, error) {
 	var top struct {
-		Title    string            `json:"title"`
-		Period   string            `json:"period"`
-		Summary  string            `json:"summary"`
-		Complete *bool             `json:"complete"`
-		Blocks   []json.RawMessage `json:"blocks"`
-		Notes    []string          `json:"notes"`
+		Title    *string            `json:"title"`
+		Period   *string            `json:"period"`
+		Summary  *string            `json:"summary"`
+		Complete *bool              `json:"complete"`
+		Blocks   *[]json.RawMessage `json:"blocks"`
+		Notes    *[]string          `json:"notes"`
 	}
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return nil, fmt.Errorf("report content: %w", err)
 	}
-	if top.Complete == nil {
-		return nil, errors.New("report content: field complete is missing")
+	if top.Title == nil || top.Period == nil || top.Summary == nil || top.Complete == nil || top.Blocks == nil || top.Notes == nil {
+		return nil, errors.New("report content: a required field is missing")
 	}
+	if strings.TrimSpace(*top.Summary) == "" && len(*top.Blocks) == 0 {
+		return nil, errors.New("report content: neither summary nor block")
+	}
+	blocks, notes := *top.Blocks, *top.Notes
 	c := &Content{
-		Title:    cut(strings.TrimSpace(top.Title), maxTitle),
-		Period:   cut(strings.TrimSpace(top.Period), maxShort),
-		Summary:  cut(strings.TrimSpace(top.Summary), maxText),
+		Title:    cut(strings.TrimSpace(*top.Title), maxTitle),
+		Period:   cut(strings.TrimSpace(*top.Period), maxShort),
+		Summary:  cut(strings.TrimSpace(*top.Summary), maxText),
 		Complete: *top.Complete,
 	}
 	if c.Title == "" {
 		c.Title = "Rapport sans titre"
 	}
-	for i, n := range top.Notes {
+	for i, n := range notes {
 		if i == maxNotes {
-			c.Notes = append(c.Notes, fmt.Sprintf("%d notes supplémentaires non affichées.", len(top.Notes)-maxNotes))
+			c.Notes = append(c.Notes, fmt.Sprintf("%d notes supplémentaires non affichées.", len(notes)-maxNotes))
 			break
 		}
 		if n = strings.TrimSpace(n); n != "" {
 			c.Notes = append(c.Notes, cut(n, maxText))
 		}
 	}
-	for i, rawBlock := range top.Blocks {
+	for i, rawBlock := range blocks {
 		if i == maxBlocks {
-			c.Blocks = append(c.Blocks, Block{Problem: fmt.Sprintf("%d blocs supplémentaires non affichés (maximum %d).", len(top.Blocks)-maxBlocks, maxBlocks)})
+			c.Blocks = append(c.Blocks, Block{Problem: fmt.Sprintf("%d blocs supplémentaires non affichés (maximum %d).", len(blocks)-maxBlocks, maxBlocks)})
 			break
 		}
 		var b Block
@@ -215,9 +219,10 @@ func checkShort(texts ...string) error {
 	return nil
 }
 
-func checkNumbers(values ...float64) error {
+// checkNumbers ignores the unknown figures.
+func checkNumbers(values ...*float64) error {
 	for _, v := range values {
-		if math.IsNaN(v) || math.Abs(v) > maxNumber {
+		if v != nil && (math.IsNaN(*v) || math.Abs(*v) > maxNumber) {
 			return errors.New("nombre hors limites")
 		}
 	}
@@ -249,7 +254,7 @@ func (b *Block) checkKPI() error {
 		if strings.TrimSpace(k.Label) == "" {
 			return errors.New("chiffre clé sans libellé")
 		}
-		lists := [][]float64{k.Values}
+		lists := [][]*float64{k.Values}
 		if k.Reference != nil {
 			lists = append(lists, k.Reference.Values)
 			if err := checkShort(k.Reference.Label); err != nil {
@@ -303,7 +308,7 @@ func (b *Block) checkTable() error {
 			}
 			if cell.Number != nil {
 				numeric[i] = true
-				if err := checkNumbers(*cell.Number); err != nil {
+				if err := checkNumbers(cell.Number); err != nil {
 					return err
 				}
 			}
@@ -370,7 +375,7 @@ func (b *Block) checkChart() error {
 				continue
 			}
 			known = true
-			if err := checkNumbers(*v); err != nil {
+			if err := checkNumbers(v); err != nil {
 				return err
 			}
 		}

@@ -148,6 +148,25 @@ func SplitCommand(s string) ([]string, error) {
 	return args, nil
 }
 
+// Command splits a command line and makes its program usable from any folder:
+// ~ is expanded and a relative path becomes absolute. A bare name is looked
+// up in PATH as usual.
+func Command(s string) ([]string, error) {
+	args, err := SplitCommand(s)
+	if err != nil {
+		return nil, err
+	}
+	if args[0], err = ExpandHome(args[0]); err != nil {
+		return nil, err
+	}
+	if strings.ContainsRune(args[0], filepath.Separator) {
+		if args[0], err = filepath.Abs(args[0]); err != nil {
+			return nil, err
+		}
+	}
+	return args, nil
+}
+
 // ExpandHome replaces a leading ~ by the home folder.
 func ExpandHome(path string) (string, error) {
 	if path != "~" && !strings.HasPrefix(path, "~/") {

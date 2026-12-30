@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -18,17 +19,7 @@ const (
 
 // event holds the fields used from the stream-json output of Claude Code.
 type event struct {
-	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
-
-	// system, init
-	APIKeySource string   `json:"apiKeySource"`
-	Model        string   `json:"model"`
-	Tools        []string `json:"tools"`
-	MCPServers   []struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
-	} `json:"mcp_servers"`
 
 	// assistant and user
 	Message struct {
@@ -37,17 +28,31 @@ type event struct {
 	} `json:"message"`
 	Error json.RawMessage `json:"error"`
 
-	RateLimit struct {
-		Status         string `json:"status"`
-		IsUsingOverage bool   `json:"isUsingOverage"`
-	} `json:"rate_limit_info"`
-
 	// result
 	IsError          bool            `json:"is_error"`
 	APIErrorStatus   int             `json:"api_error_status"`
 	Result           string          `json:"result"`
 	StructuredOutput json.RawMessage `json:"structured_output"`
 	TotalCostUSD     float64         `json:"total_cost_usd"`
+}
+
+// initEvent and rateLimitEvent carry the billing and isolation checks. They
+// are decoded on their own: a change elsewhere must not hide them.
+type initEvent struct {
+	APIKeySource string   `json:"apiKeySource"`
+	Model        string   `json:"model"`
+	Tools        []string `json:"tools"`
+	MCPServers   []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	} `json:"mcp_servers"`
+}
+
+type rateLimitEvent struct {
+	Info struct {
+		Status         string `json:"status"`
+		IsUsingOverage bool   `json:"isUsingOverage"`
+	} `json:"rate_limit_info"`
 }
 
 type contentBlock struct {
@@ -86,7 +91,7 @@ type stream struct {
 
 	sawResult    bool
 	costCap      bool
-	cost         float64
+	cost         *float64
 	answer       json.RawMessage
 	errorText    string // what Claude Code said when it failed
 	loggedOut    bool
@@ -100,27 +105,56 @@ func newStream(onCall func(Call)) *stream {
 // halt is a reason to end the run before the model has finished.
 type halt struct {
 	partial bool // a hard limit, not a failure
+	atOnce  bool // a check failed: no time to end cleanly
 	reason  string
 }
 
+// unsafe is the halt of a failed billing or isolation check.
+func unsafe(reason string) *halt { return &halt{atOnce: true, reason: reason} }
+
+const unknownFormat = "Cette version de Claude Code envoie des informations dans un format inconnu. La question est arrêtée par sécurité."
+
 // line reads one line of output. It returns a halt when the run must end.
 func (s *stream) line(data []byte) *halt {
-	var e event
-	if json.Unmarshal(data, &e) != nil {
+	var kind struct{ Type, Subtype string }
+	if json.Unmarshal(data, &kind) != nil {
 		return nil // not an event
 	}
-	switch e.Type {
+	switch kind.Type {
 	case "system":
-		if e.Subtype == "init" {
-			return s.init(e)
+		if kind.Subtype != "init" {
+			return nil
 		}
+		var e initEvent
+		if json.Unmarshal(data, &e) != nil {
+			return unsafe(unknownFormat)
+		}
+		return s.init(e)
 	case "rate_limit_event":
-		if e.RateLimit.IsUsingOverage {
-			return &halt{reason: "L'abonnement Claude passe en utilisation payante supplémentaire. La question est arrêtée pour éviter une facture."}
+		var e rateLimitEvent
+		if json.Unmarshal(data, &e) != nil {
+			return unsafe(unknownFormat)
 		}
-		if e.RateLimit.Status == "rejected" {
+		if e.Info.IsUsingOverage {
+			return unsafe("L'abonnement Claude passe en utilisation payante supplémentaire. La question est arrêtée pour éviter une facture.")
+		}
+		if e.Info.Status == "rejected" {
 			s.usageLimited = true
 		}
+		return nil
+	case "assistant", "user", "result":
+	default:
+		return nil
+	}
+	if !s.sawInit { // nothing was checked yet
+		return unsafe(unknownFormat)
+	}
+	var e event
+	if err := json.Unmarshal(data, &e); err != nil {
+		slog.Warn("unreadable event", "type", kind.Type, "error", err)
+		return nil // its answer or its call then counts as missing
+	}
+	switch kind.Type {
 	case "assistant":
 		return s.assistant(e)
 	case "user":
@@ -132,20 +166,20 @@ func (s *stream) line(data []byte) *halt {
 }
 
 // init checks that the run is isolated and uses the subscription.
-func (s *stream) init(e event) *halt {
+func (s *stream) init(e initEvent) *halt {
 	s.sawInit = true
 	s.modelID = e.Model
 	if e.APIKeySource != "none" {
-		return &halt{reason: "Claude Code n'utilise pas la connexion de l'abonnement (clé API détectée). La question est arrêtée pour éviter une facture."}
+		return unsafe("Claude Code n'utilise pas la connexion de l'abonnement (clé API détectée). La question est arrêtée pour éviter une facture.")
 	}
 	for _, t := range e.Tools {
 		if t != answerTool && !strings.HasPrefix(t, toolPrefix) {
-			return &halt{reason: "Claude Code propose un outil non prévu (" + t + "). La question est arrêtée par sécurité."}
+			return unsafe("Claude Code propose un outil non prévu (" + t + "). La question est arrêtée par sécurité.")
 		}
 	}
 	for _, m := range e.MCPServers {
 		if m.Name != serverName {
-			return &halt{reason: "Claude Code a chargé un serveur MCP non prévu (" + m.Name + "). La question est arrêtée par sécurité."}
+			return unsafe("Claude Code a chargé un serveur MCP non prévu (" + m.Name + "). La question est arrêtée par sécurité.")
 		}
 		if m.Status != "connected" && m.Status != "pending" {
 			return &halt{reason: "Le serveur mcp-fudo-server n'a pas démarré. Vérifie config.yml."}
@@ -232,7 +266,7 @@ func resultText(raw json.RawMessage) string {
 
 func (s *stream) result(e event) {
 	s.sawResult = true
-	s.cost = e.TotalCostUSD
+	s.cost = &e.TotalCostUSD
 	s.costCap = e.Subtype == "error_max_budget_usd"
 	if len(e.StructuredOutput) > 0 && string(e.StructuredOutput) != "null" {
 		s.answer = e.StructuredOutput
@@ -245,6 +279,16 @@ func (s *stream) result(e event) {
 	}
 	if e.APIErrorStatus == 429 {
 		s.usageLimited = true
+	}
+}
+
+// interrupt marks the calls that never got a result.
+func (s *stream) interrupt() {
+	for id, p := range s.pending {
+		call := &s.calls[p.index]
+		call.DurationMS = s.now().Sub(p.start).Milliseconds()
+		call.Error, call.Interrupted = true, true
+		delete(s.pending, id)
 	}
 }
 

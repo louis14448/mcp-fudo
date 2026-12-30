@@ -25,17 +25,25 @@ type fakeEngine struct {
 	check   error
 	results chan engine.Result
 	got     engine.Request
+	crash   bool
+	onStop  *engine.Result // returned after Stop, as a run that had just ended
 }
 
 func (f *fakeEngine) Name() string { return "fake" }
 func (f *fakeEngine) Check() error { return f.check }
 func (f *fakeEngine) Run(ctx context.Context, req engine.Request, onCall func(engine.Call)) engine.Result {
 	f.got = req
+	if f.crash {
+		panic("boom")
+	}
 	onCall(engine.Call{Tool: "get_sales", Args: "group_by=product", Number: 1})
 	select {
 	case r := <-f.results:
 		return r
 	case <-ctx.Done():
+		if f.onStop != nil {
+			return *f.onStop
+		}
 		return engine.Result{Status: engine.Stopped}
 	}
 }
@@ -163,9 +171,15 @@ func TestAccess_Refused(t *testing.T) {
 	if res, err := http.Get(old); err != nil || res.StatusCode != http.StatusForbidden {
 		t.Errorf("replaced key: %v, %v", res.StatusCode, err)
 	}
-	// Opening again does not disconnect the first browser.
+	// A pending link does not disconnect the browser; a used one does.
 	if code, _ := a.do(t, "GET", "/", "", nil); code != http.StatusOK {
 		t.Errorf("first browser = %d", code)
+	}
+	if res, err := http.Get(a.NewLink()); err != nil || res.StatusCode != http.StatusForbidden { // no cookie jar: / is refused
+		t.Errorf("second browser: %v, %v", res.StatusCode, err)
+	}
+	if code, _ := a.do(t, "GET", "/", "", nil); code != http.StatusForbidden {
+		t.Errorf("first browser after another used a link = %d, want 403", code)
 	}
 }
 
@@ -227,14 +241,14 @@ func TestRun_ReportIsSavedListedAndServed(t *testing.T) {
 		t.Errorf("second run = %d %s", code, body)
 	}
 
-	raw := json.RawMessage(`{"title":"Ventes <b>","complete":true}`)
+	raw := json.RawMessage(`{"title":"Ventes <b>","period":"","summary":"S","complete":true,"blocks":[],"notes":[]}`)
 	content, err := report.ParseContent(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.engine.results <- engine.Result{Status: engine.Complete, Content: content, Raw: raw, CostUSD: 0.3, EndedAt: time.Now()}
+	a.engine.results <- engine.Result{Status: engine.Complete, Content: content, Raw: raw, CostUSD: new(0.3), EndedAt: time.Now()}
 	s = a.wait(t, ended)
-	if s.Outcome != outcomeComplete || s.CostUSD != 0.3 || s.Report == nil || s.Report.PDF != "" || s.Report.PDFError == "" {
+	if s.Outcome != outcomeComplete || s.CostUSD == nil || *s.CostUSD != 0.3 || s.Report == nil || s.Report.PDF != "" || s.Report.PDFError == "" {
 		t.Fatalf("state = %+v", s)
 	}
 	if got := a.engine.got; got.Model != "sonnet" || got.MaxCalls != 25 || got.MaxUSD != 1 || got.MaxTime != time.Minute {
@@ -282,6 +296,29 @@ func TestRun_FailedAndStoppedLeaveNoFile(t *testing.T) {
 	}
 }
 
+func TestRun_CrashIsAFailure(t *testing.T) {
+	a := newTestApp(t).open(t)
+	a.engine.crash = true
+	a.do(t, "POST", "/api/run", question, nil)
+	if s := a.wait(t, ended); s.Outcome != outcomeFailed || !strings.Contains(s.Message, "erreur interne") {
+		t.Errorf("state = %+v", s)
+	}
+}
+
+func TestRun_StopJustAfterTheEndLeavesNoFile(t *testing.T) {
+	a := newTestApp(t).open(t)
+	a.engine.onStop = &engine.Result{Status: engine.Partial, Reason: "Limite.", EndedAt: time.Now()}
+	a.do(t, "POST", "/api/run", question, nil)
+	a.wait(t, func(s state) bool { return s.Calls == 1 })
+	a.do(t, "POST", "/api/stop", "", nil)
+	if s := a.wait(t, ended); s.Outcome != outcomeStopped || s.Report != nil {
+		t.Errorf("state = %+v", s)
+	}
+	if files, err := os.ReadDir(a.dir); err != nil || len(files) != 0 {
+		t.Errorf("files = %v, %v", files, err)
+	}
+}
+
 func TestRun_PartialWithoutContent(t *testing.T) {
 	a := newTestApp(t).open(t)
 	a.engine.results <- engine.Result{Status: engine.Partial, Reason: "Limite.", EndedAt: time.Now()}
@@ -299,7 +336,7 @@ func TestRun_Refused(t *testing.T) {
 		`{"question":"  ","model":"sonnet"}`: 400,
 		`{"question":"a","model":"--evil"}`:  400,
 		`{"question":"` + strings.Repeat("é", maxQuestion+1) + `","model":"sonnet"}`: 400,
-		`{"question":"` + strings.Repeat("a", maxBody) + `","model":"sonnet"}`:       400,
+		`{"question":"a","model":"sonnet"` + strings.Repeat(" ", maxBody) + `}`:      400,
 	} {
 		if code, _ := a.do(t, "POST", "/api/run", body, nil); code != want {
 			t.Errorf("run %.60s = %d, want %d", body, code, want)

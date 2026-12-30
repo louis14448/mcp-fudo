@@ -108,11 +108,11 @@ func run(configFlag string, openBrowser bool) error {
 
 // newApp builds the app and the address it listens on, this computer only.
 func newApp(w config.WebConfig, configPath, binDir string) (*web.App, string, error) {
-	claude, err := config.SplitCommand(w.ClaudeCommand)
+	claude, err := config.Command(w.ClaudeCommand)
 	if err != nil {
 		return nil, "", err
 	}
-	chrome, err := config.SplitCommand(w.ChromeCommand)
+	chrome, err := config.Command(w.ChromeCommand)
 	if err != nil {
 		return nil, "", err
 	}

@@ -19,6 +19,7 @@ type chart struct {
 	Texts         []label
 	Legend        []legendEntry
 	Labelled      bool // every value is written on the drawing
+	NamesCut      bool // some labels are shortened or left out
 }
 
 type segment struct{ X1, Y1, X2, Y2 float64 }
@@ -55,6 +56,8 @@ const (
 	labelledMax  = 14 // above it, values go to the table under the chart
 	verticalMax  = 12 // longest label of a vertical bar chart, in characters
 	rowLabelMax  = 34 // longest label of a horizontal bar chart
+	rowsMax      = 20 // most labels that turn crowded columns into rows
+	axisRoom     = 60.0
 	plotHeight   = 220.0
 	marginTop    = 18.0
 	marginBottom = 26.0
@@ -74,13 +77,22 @@ func drawChart(b Block) chart {
 	switch {
 	case b.Type == "line":
 		c.drawLines(b)
-	case longestLabel(b.Labels) > verticalMax:
+	case longestLabel(b.Labels) > verticalMax || crowded(b.Labels):
 		c.drawRows(b)
 	default:
 		c.drawColumns(b)
 	}
 	return c
 }
+
+// crowded tells whether a few labels are too wide to fit under columns. With
+// many labels, usually dates, columns keep only some of them.
+func crowded(labels []string) bool {
+	return len(labels) <= rowsMax && labelRoom(labels)*float64(len(labels)) > chartWidth-axisRoom
+}
+
+// labelRoom is the width of the widest label and its margin.
+func labelRoom(labels []string) float64 { return float64(longestLabel(labels))*charWidth + 8 }
 
 func longestLabel(labels []string) int {
 	n := 0
@@ -108,12 +120,13 @@ func bounds(series []Series, withZero bool) (lo, hi float64) {
 
 // ticks returns round axis values that cover lo to hi.
 func ticks(lo, hi float64) []float64 {
-	if lo == hi {
-		if lo == 0 {
-			hi = 1
-		} else {
-			lo, hi = min(lo, 0), max(hi, 0)
-		}
+	// Values that differ only by rounding noise count as equal: a step that
+	// small would be lost in the precision of the values.
+	if hi-lo <= 1e-9*max(math.Abs(lo), math.Abs(hi)) {
+		lo, hi = min(lo, 0), max(hi, 0)
+	}
+	if hi-lo < 1e-9 {
+		lo, hi = 0, 1
 	}
 	raw := (hi - lo) / 4
 	power := math.Pow(10, math.Floor(math.Log10(raw)))
@@ -124,19 +137,10 @@ func ticks(lo, hi float64) []float64 {
 			break
 		}
 	}
-	first, last := math.Floor(lo/step), math.Ceil(hi/step)
-	var out []float64
-	for i := first; i <= last; i++ {
-		out = append(out, i*step)
-	}
-	return out
-}
-
-func tickTexts(values []float64) []string {
-	compact := math.Max(math.Abs(values[0]), math.Abs(values[len(values)-1])) >= 10000
-	out := make([]string, len(values))
-	for i, v := range values {
-		out[i] = formatTick(v, compact)
+	first := math.Floor(lo / step)
+	out := make([]float64, int(math.Ceil(hi/step)-first)+1)
+	for i := range out {
+		out[i] = (first + float64(i)) * step
 	}
 	return out
 }
@@ -145,7 +149,7 @@ func tickTexts(values []float64) []string {
 // returns the left edge of the plot and the position of a value.
 func (c *chart) verticalAxis(values []float64) (left float64, y func(float64) float64) {
 	c.Height = marginTop + plotHeight + marginBottom
-	texts := tickTexts(values)
+	texts := formatTicks(values)
 	for _, t := range texts {
 		left = max(left, textWidth(t))
 	}
@@ -166,7 +170,8 @@ func (c *chart) verticalAxis(values []float64) (left float64, y func(float64) fl
 
 // timeLabels writes the labels under the plot, skipping some when tight.
 func (c *chart) timeLabels(labels []string, x func(int) float64, band float64) {
-	every := max(1, int(math.Ceil((float64(longestLabel(labels))*charWidth+8)/band)))
+	every := max(1, int(math.Ceil(labelRoom(labels)/band)))
+	c.NamesCut = every > 1
 	for i := 0; i < len(labels); i += every {
 		half := textWidth(labels[i]) / 2
 		c.Texts = append(c.Texts, label{
@@ -187,9 +192,12 @@ func (c *chart) drawColumns(b Block) {
 	left, y := c.verticalAxis(ticks(bounds(b.Series, true)))
 	band := (c.Width - left) / float64(len(b.Labels))
 	n := float64(len(b.Series))
-	width := min(barMax, (band*0.75-barGap*(n-1))/n)
-	width = max(width, 1)
-	group := width*n + barGap*(n-1)
+	gap := barGap
+	width := min(barMax, (band*0.75-gap*(n-1))/n)
+	if width < barGap { // no room for a gap
+		gap, width = 0, band*0.8/n
+	}
+	group := width*n + gap*(n-1)
 	center := func(i int) float64 { return left + band*(float64(i)+0.5) }
 
 	// Values are written above the columns only when they fit side by side.
@@ -205,7 +213,7 @@ func (c *chart) drawColumns(b Block) {
 			if v == nil {
 				continue
 			}
-			x := center(i) - group/2 + float64(si)*(width+barGap)
+			x := center(i) - group/2 + float64(si)*(width+gap)
 			c.Bars = append(c.Bars, shape{Path: columnPath(x, width, y(0), y(*v)), Color: si + 1, Tip: tip(b, s, i)})
 			if c.Labelled {
 				ty := y(*v) - 5
@@ -235,6 +243,7 @@ func (c *chart) drawRows(b Block) {
 	left := 0.0
 	for i, l := range b.Labels {
 		texts[i] = cut(l, rowLabelMax)
+		c.NamesCut = c.NamesCut || texts[i] != l
 		left = max(left, textWidth(texts[i]))
 	}
 	left += 8
@@ -254,7 +263,7 @@ func (c *chart) drawRows(b Block) {
 		}
 	}
 	x := func(v float64) float64 { return left + (v-lo)/(hi-lo)*(right-left) }
-	for i, t := range tickTexts(values) {
+	for i, t := range formatTicks(values) {
 		line := segment{x(values[i]), 0, x(values[i]), c.Height - bottom}
 		if values[i] == 0 {
 			c.Baseline = line
@@ -312,7 +321,8 @@ func (c *chart) drawLines(b Block) {
 			}
 			fmt.Fprintf(&path, "%s%.1f %.1f", pen, x(i), y(*v))
 			pen = "L"
-			if len(b.Labels) <= 31 {
+			alone := (i == 0 || s.Values[i-1] == nil) && (i == len(s.Values)-1 || s.Values[i+1] == nil)
+			if len(b.Labels) <= 31 || alone { // a line through one point is invisible
 				c.Dots = append(c.Dots, dot{X: x(i), Y: y(*v), Color: si + 1, Tip: tip(b, s, i)})
 			}
 			if c.Labelled {

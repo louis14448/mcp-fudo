@@ -19,14 +19,14 @@ const (
 
 // access lets in only the browser that opened the one-time link.
 type access struct {
-	host   string // 127.0.0.1:port
-	cookie string // random at each start
+	host string // 127.0.0.1:port
 
-	mu  sync.Mutex
-	key string // of the pending one-time link, "" once used
+	mu     sync.Mutex
+	key    string // of the pending one-time link, "" once used
+	cookie string // of the browser that used the last link, "" before
 }
 
-func newAccess(host string) *access { return &access{host: host, cookie: randomKey()} }
+func newAccess(host string) *access { return &access{host: host} }
 
 func randomKey() string {
 	b := make([]byte, 32)
@@ -44,15 +44,24 @@ func (a *access) newLink() string {
 	return "http://" + a.host + loginPath + "?" + url.Values{"key": {a.key}}.Encode()
 }
 
-// useKey tells whether key opens the app, and uses it up.
-func (a *access) useKey(key string) bool {
+// useKey exchanges the key of the pending link for a new cookie value. The
+// browser that had the former value loses its access: if someone else on this
+// computer was faster to open a link, the next link locks them out.
+func (a *access) useKey(key string) (cookie string, ok bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.key == "" || !same(key, a.key) {
-		return false
+		return "", false
 	}
 	a.key = ""
-	return true
+	a.cookie = randomKey()
+	return a.cookie, true
+}
+
+func (a *access) opened(cookie string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cookie != "" && same(cookie, a.cookie)
 }
 
 // guard refuses every request that does not come from the opened browser.
@@ -70,19 +79,20 @@ func (a *access) guard(next http.Handler) http.Handler {
 			return
 		}
 		if r.URL.Path == loginPath && r.Method == http.MethodGet {
-			if !a.useKey(r.URL.Query().Get("key")) {
+			cookie, ok := a.useKey(r.URL.Query().Get("key"))
+			if !ok {
 				refuse(w)
 				return
 			}
 			http.SetCookie(w, &http.Cookie{
-				Name: cookieName, Value: a.cookie, Path: "/", MaxAge: cookieDays * 24 * 3600,
+				Name: cookieName, Value: cookie, Path: "/", MaxAge: cookieDays * 24 * 3600,
 				HttpOnly: true, SameSite: http.SameSiteStrictMode,
 			})
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
 		c, err := r.Cookie(cookieName)
-		if err != nil || !same(c.Value, a.cookie) {
+		if err != nil || !a.opened(c.Value) {
 			refuse(w)
 			return
 		}

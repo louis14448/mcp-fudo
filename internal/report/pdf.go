@@ -47,21 +47,17 @@ func printPDF(ctx context.Context, command []string, htmlPath, pdfPath string, t
 	case errors.Is(runErr, exec.ErrNotFound) || errors.Is(runErr, os.ErrNotExist):
 		return fmt.Errorf("commande Chrome introuvable (%s)", command[0])
 	}
-	if !isPDF(pdfPath) {
+	if runErr != nil || !isPDF(pdfPath) {
 		tail := stderr.Bytes()
 		slog.Warn("chrome printed no PDF", "error", runErr, "stderr", string(tail[max(0, len(tail)-500):]))
-		return errors.New("Chrome n'a produit aucun fichier")
+		return errors.New("Chrome n'a pas produit de fichier valable")
 	}
 	return nil
 }
 
+// isPDF checks both ends of the file, so that a cut file is refused.
 func isPDF(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = f.Close() }()
-	head := make([]byte, 5)
-	n, _ := f.Read(head)
-	return string(head[:n]) == "%PDF-"
+	data, err := os.ReadFile(path)
+	return err == nil && bytes.HasPrefix(data, []byte("%PDF-")) &&
+		bytes.Contains(data[max(0, len(data)-1024):], []byte("%%EOF"))
 }
