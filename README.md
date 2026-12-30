@@ -94,6 +94,23 @@ claude mcp add fudo /path/to/bin/mcp-fudo-server --scope project
 
 Claude Code launches the binary automatically at conversation start. The server communicates over stdio using the MCP protocol.
 
+### Container image
+
+The MCP server is also published as an image, `ghcr.io/louis14448/mcp-fudo` (linux/amd64): `latest` and the full commit hash on each merge to `main`, and the version (`1.2.3`) on a `v1.2.3` tag. The image holds no credentials: your `config.yml` stays on your machine and is mounted when the container starts.
+
+```bash
+docker pull ghcr.io/louis14448/mcp-fudo:latest
+
+claude mcp add fudo -- docker run --rm -i \
+  --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=/path/to/config.yml,dst=/config.yml,readonly" \
+  ghcr.io/louis14448/mcp-fudo:latest
+```
+
+- `-i` is required: the server speaks MCP over stdin/stdout.
+- `--user` lets the container read a `config.yml` in mode `600`, as it should be. The image runs by default as an unprivileged user (uid 65532), which cannot read your file: the server then stops with `permission denied`. With rootless Podman, use `--userns=keep-id` as well.
+- If SELinux blocks the mounted file, add `--security-opt label=disable`.
+
 ### CLI agent (OpenRouter)
 
 Interactive conversational agent that calls FUDO tools to answer questions:
