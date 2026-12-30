@@ -73,8 +73,9 @@ function showOutcome(kind, message, detail) {
 function finished() {
   const detail = ["Durée " + clock(state.elapsed_ms)];
   if (state.cost_usd) {
-    detail.push("coût estimé " + state.cost_usd.toLocaleString("fr-FR", { maximumFractionDigits: 2, minimumFractionDigits: 2 }) +
-      " USD (équivalent au tarif API, pas une facture)");
+    const cost = state.cost_usd < 0.01 ? "moins de 0,01" :
+      state.cost_usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    detail.push("coût estimé : " + cost + " USD (équivalent au tarif API, pas une facture)");
   }
   showOutcome(state.outcome, [outcomes[state.outcome], state.message].filter(Boolean).join(" "), detail.join(" · "));
   if (!state.report) return;

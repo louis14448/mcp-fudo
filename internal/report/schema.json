@@ -56,7 +56,7 @@
           "rows": {
             "type": "array",
             "description": "table: at most 500 rows, each with one cell per column; null when the figure is unknown",
-            "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}
+            "items": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "null"}]}}
           },
           "derived": {
             "type": "array",
@@ -82,7 +82,7 @@
               "required": ["name", "values"],
               "properties": {
                 "name": {"type": "string"},
-                "values": {"type": "array", "items": {"type": ["number", "null"]}}
+                "values": {"type": "array", "items": {"anyOf": [{"type": "number"}, {"type": "null"}]}}
               }
             }
           }
