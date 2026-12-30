@@ -12,4 +12,14 @@ agent:
   openrouter_api_key: ""
   model: "qwen/qwen3-235b-a22b:free"
 
+web: # optional, local web app only; every value below is the default
+  port: 8765
+  model: sonnet                               # sonnet, opus or haiku
+  reports_dir: ~/Documents/fudo-rapports
+  claude_command: claude
+  chrome_command: flatpak run com.google.Chrome # prints the PDF
+  max_usd: 1                                  # caps per question, all above zero
+  max_tool_calls: 25
+  max_minutes: 10
+
 log_level: info

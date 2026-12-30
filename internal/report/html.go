@@ -1,0 +1,285 @@
+package report
+
+import (
+	_ "embed"
+	"fmt"
+	"html/template"
+	"io"
+	"strings"
+)
+
+//go:embed report.html.tmpl
+var pageSource string
+
+var pageTemplate = template.Must(template.New("report").Parse(pageSource))
+
+type page struct {
+	Title, Period, Question, Summary string
+	PartialReason                    string
+	Sections                         []section
+	Generated, Model, CallsLine      string
+}
+
+// section is one block, ready to print.
+type section struct {
+	Heading, Unit string
+	Long          bool // may be split across pages
+	Problem       string
+	Paragraphs    []string
+	Bullets       []string
+	KPIs          []kpiView
+	Chart         *chart
+	Table         *tableView
+}
+
+type kpiView struct{ Label, Value, Reference string }
+
+type tableView struct {
+	Small bool
+	Head  []cellView
+	Rows  [][]cellView
+	Total []cellView
+}
+
+type cellView struct {
+	Text   string
+	Number bool
+}
+
+// longTable is the number of rows above which a table may be split.
+const longTable = 20
+
+// longKPIs is the same for key figures: two rows on paper.
+const longKPIs = 6
+
+// WriteHTML writes the standalone page of a run. content is nil when the run
+// ended without an answer: the page then lists the calls and no figure.
+func WriteHTML(w io.Writer, t Trace, content *Content) error {
+	p := page{
+		Title:         t.Title,
+		Question:      t.Question,
+		PartialReason: t.PartialReason,
+		Generated:     t.EndedAt.Format("02/01/2006 à 15:04"),
+		Model:         modelText(t),
+		CallsLine:     callsLine(t.ToolCalls),
+	}
+	if content == nil {
+		p.Sections = append(p.Sections, callsSection(t.ToolCalls))
+	} else {
+		p.Period, p.Summary = content.Period, content.Summary
+		for _, b := range content.Blocks {
+			p.Sections = append(p.Sections, viewBlock(b))
+		}
+		if len(content.Notes) > 0 {
+			p.Sections = append(p.Sections, section{Heading: "Méthode et limites", Bullets: content.Notes})
+		}
+	}
+	return pageTemplate.Execute(w, p)
+}
+
+func modelText(t Trace) string {
+	if t.ModelID == "" || t.ModelID == t.Model {
+		return t.Model
+	}
+	return t.Model + " (" + t.ModelID + ")"
+}
+
+func callsLine(calls []ToolCall) string {
+	failed := 0
+	for _, c := range calls {
+		if c.Error {
+			failed++
+		}
+	}
+	s := fmt.Sprintf("Appels aux données FUDO : %d", len(calls))
+	if failed > 0 {
+		s += fmt.Sprintf(", dont %d en échec", failed)
+	}
+	return s + "."
+}
+
+func callsSection(calls []ToolCall) section {
+	s := section{Heading: "Appels effectués", Long: len(calls) > longTable}
+	if len(calls) == 0 {
+		s.Paragraphs = []string{"Aucun appel aux données FUDO n'a été fait."}
+		return s
+	}
+	s.Paragraphs = []string{"Le rapport n'a pas pu être rédigé. Il ne contient aucun chiffre."}
+	table := &tableView{Head: []cellView{{Text: "Outil"}, {Text: "Paramètres"}, {Text: "Résultat"}}}
+	for _, c := range calls {
+		outcome := "reçu"
+		switch {
+		case c.Interrupted:
+			outcome = "interrompu"
+		case c.Error:
+			outcome = "échec"
+		}
+		table.Rows = append(table.Rows, []cellView{{Text: c.Name}, {Text: c.ArgsText()}, {Text: outcome}})
+	}
+	s.Table = table
+	return s
+}
+
+func viewBlock(b Block) section {
+	s := section{Heading: b.Heading}
+	if b.Problem != "" {
+		s.Problem = b.Problem
+		return s
+	}
+	switch b.Type {
+	case "text":
+		s.Paragraphs, s.Bullets, s.Long = b.Paragraphs, b.Bullets, true
+	case "kpi":
+		s.Long = len(b.Items) > longKPIs
+		for _, k := range b.Items {
+			s.KPIs = append(s.KPIs, viewKPI(k))
+		}
+	case "table":
+		s.Table = viewTable(b)
+		s.Long = len(b.Rows) > longTable
+	case "bars", "line":
+		s.Unit = b.Unit
+		c := drawChart(b)
+		s.Chart = &c
+		if !c.Labelled || c.NamesCut { // values or names are missing
+			s.Table = chartTable(b)
+			s.Long = len(b.Labels) > longTable
+		}
+	}
+	return s
+}
+
+func viewKPI(k KPI) kpiView {
+	show := func(v *float64) string {
+		if v == nil {
+			return unknown
+		}
+		return formatUnit(*v, k.Unit)
+	}
+	v := sum(k.Values)
+	out := kpiView{Label: k.Label, Value: show(v)}
+	if k.Reference != nil {
+		ref := sum(k.Reference.Values)
+		out.Reference = fmt.Sprintf("%s par rapport à %s (%s)", formatChange(derive(KindChange, v, ref, nil)), k.Reference.Label, show(ref))
+	}
+	return out
+}
+
+// chartTable lists the values that a chart does not write.
+func chartTable(b Block) *tableView {
+	t := &tableView{Small: true, Head: []cellView{{}}}
+	for _, s := range b.Series {
+		name := s.Name
+		if name == "" {
+			name = b.Heading
+		}
+		t.Head = append(t.Head, cellView{Text: name, Number: true})
+	}
+	for i, l := range b.Labels {
+		row := []cellView{{Text: l}}
+		for _, s := range b.Series {
+			row = append(row, numberCell(s.Values[i], b.Unit))
+		}
+		t.Rows = append(t.Rows, row)
+	}
+	return t
+}
+
+func numberCell(v *float64, unit string) cellView {
+	if v == nil {
+		return cellView{Text: unknown, Number: true}
+	}
+	return cellView{Text: formatNumber(*v, unit), Number: true}
+}
+
+func viewTable(b Block) *tableView {
+	t := &tableView{}
+	numeric := make([]bool, len(b.Columns))
+	totals := make([]*float64, len(b.Columns)) // of every column, for shares
+	hasTotal := false
+	for i, c := range b.Columns {
+		for _, row := range b.Rows {
+			numeric[i] = numeric[i] || row[i].Number != nil
+		}
+		totals[i] = columnTotal(b.Rows, i)
+		hasTotal = hasTotal || c.Total
+		t.Head = append(t.Head, cellView{Text: withUnit(c.Name, c.Unit), Number: numeric[i]})
+	}
+	for _, d := range b.Derived {
+		unit := "%"
+		if d.Kind == KindDifference {
+			unit = b.Columns[d.Column].Unit
+		}
+		t.Head = append(t.Head, cellView{Text: withUnit(d.Name, unit), Number: true})
+	}
+
+	derived := func(d Derived, value func(int) *float64) cellView {
+		var ref *float64
+		if d.Kind != KindShare { // a share has no reference, whatever the model sent
+			ref = value(*d.Reference)
+		}
+		v := derive(d.Kind, value(d.Column), ref, totals[d.Column])
+		switch {
+		case d.Kind == KindDifference:
+			return numberCell(v, b.Columns[d.Column].Unit)
+		case d.Kind == KindChange:
+			return cellView{Text: formatChange(v), Number: true}
+		case v == nil:
+			return cellView{Text: unknown, Number: true}
+		}
+		return cellView{Text: groupDigits(*v, 1) + noBreak + "%", Number: true}
+	}
+
+	for _, row := range b.Rows {
+		var cells []cellView
+		for i, cell := range row {
+			switch {
+			case cell.Number != nil:
+				cells = append(cells, numberCell(cell.Number, b.Columns[i].Unit))
+			case cell.Text == "" && numeric[i]:
+				cells = append(cells, cellView{Text: unknown, Number: true})
+			default:
+				cells = append(cells, cellView{Text: cell.Text, Number: numeric[i]})
+			}
+		}
+		for _, d := range b.Derived {
+			cells = append(cells, derived(d, func(i int) *float64 { return row[i].Number }))
+		}
+		t.Rows = append(t.Rows, cells)
+	}
+
+	if hasTotal {
+		// Only the columns that the model allows to add up count here.
+		total := func(i int) *float64 {
+			if !b.Columns[i].Total {
+				return nil
+			}
+			return totals[i]
+		}
+		for i, c := range b.Columns {
+			switch {
+			case c.Total:
+				t.Total = append(t.Total, numberCell(totals[i], c.Unit))
+			case i == 0:
+				t.Total = append(t.Total, cellView{Text: "Total"})
+			default:
+				t.Total = append(t.Total, cellView{Number: numeric[i]})
+			}
+		}
+		for _, d := range b.Derived {
+			if !b.Columns[d.Column].Total || (d.Kind != KindShare && !b.Columns[*d.Reference].Total) {
+				t.Total = append(t.Total, cellView{Number: true})
+				continue
+			}
+			t.Total = append(t.Total, derived(d, total))
+		}
+	}
+	return t
+}
+
+func withUnit(name, unit string) string {
+	if unit = strings.TrimSpace(unit); unit == "" {
+		return name
+	}
+	return name + " (" + unit + ")"
+}
