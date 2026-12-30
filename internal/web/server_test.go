@@ -142,7 +142,7 @@ func ended(s state) bool { return s.Phase == phaseIdle && s.Outcome != "" }
 
 func TestAccess_Refused(t *testing.T) {
 	a := newTestApp(t)
-	paths := []string{"/", "/static/app.js", "/api/events", "/api/reports", "/reports/x.html", "/open", "/open?key=wrong", "/open?key="}
+	paths := []string{"/", "/static/app.js", "/api/events", "/api/reports", "/api/reports/x.html", "/reports/x.html", "/open", "/open?key=wrong", "/open?key="}
 	for _, p := range paths {
 		if code, _ := a.do(t, "GET", p, "", nil); code != http.StatusForbidden {
 			t.Errorf("GET %s without a key = %d, want 403", p, code)
@@ -178,8 +178,10 @@ func TestAccess_Refused(t *testing.T) {
 	if res, err := http.Get(a.NewLink()); err != nil || res.StatusCode != http.StatusForbidden { // no cookie jar: / is refused
 		t.Errorf("second browser: %v, %v", res.StatusCode, err)
 	}
-	if code, _ := a.do(t, "GET", "/", "", nil); code != http.StatusForbidden {
-		t.Errorf("first browser after another used a link = %d, want 403", code)
+	for _, path := range []string{"/", "/api/reports/x.html"} {
+		if code, _ := a.do(t, "GET", path, "", nil); code != http.StatusForbidden {
+			t.Errorf("GET %s from the first browser after another used a link = %d, want 403", path, code)
+		}
 	}
 }
 
@@ -223,10 +225,9 @@ func TestAccess_ForeignHostAndOrigin(t *testing.T) {
 		"origin, longer name": func(r *http.Request) { r.Header.Set("Origin", a.url+".evil.example") },
 		"https origin":        func(r *http.Request) { r.Header.Set("Origin", strings.Replace(a.url, "http", "https", 1)) },
 	} {
-		for _, method := range []string{"GET", "POST"} {
-			path := map[string]string{"GET": "/", "POST": "/api/stop"}[method]
+		for path, method := range map[string]string{"/": "GET", "/api/reports/x.html": "GET", "/api/stop": "POST"} {
 			if code, _ := a.do(t, method, path, "", change); code != http.StatusForbidden {
-				t.Errorf("%s, %s = %d, want 403", name, method, code)
+				t.Errorf("%s, %s %s = %d, want 403", name, method, path, code)
 			}
 		}
 	}
@@ -397,6 +398,94 @@ func TestClose_StopsTheRun(t *testing.T) {
 	}
 	if err := a.runner.start("q", "sonnet"); err == nil {
 		t.Error("a run started after Close")
+	}
+}
+
+// answer runs one question to its end and returns its report.
+func (a *testApp) answer(t *testing.T, raw string) report.Entry {
+	t.Helper()
+	content, err := report.ParseContent([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := a.do(t, "POST", "/api/run", question, nil); code != http.StatusAccepted {
+		t.Fatalf("run = %d %s", code, body)
+	}
+	a.engine.results <- engine.Result{Status: engine.Complete, Content: content, Raw: []byte(raw), EndedAt: time.Now()}
+	s := a.wait(t, ended)
+	if s.Report == nil {
+		t.Fatalf("state = %+v", s)
+	}
+	return *s.Report
+}
+
+type reading struct {
+	Entry  report.Entry
+	Report struct {
+		Title    string
+		Sections []struct{ Paragraphs []string }
+	}
+}
+
+func TestReport_ContentIsServedAsText(t *testing.T) {
+	a := newTestApp(t).open(t)
+	evil := `</script><script>alert(1)</script>"><img src=x onerror=alert(1)>`
+	quoted, _ := json.Marshal(evil)
+	e := a.answer(t, `{"title":`+string(quoted)+`,"period":"","summary":"","complete":true,"notes":[],
+		"blocks":[{"type":"text","heading":"","paragraphs":[`+string(quoted)+`]}]}`)
+	res, err := a.client.Get(a.url + "/api/reports/" + url.PathEscape(e.HTML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var got reading
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != 200 || got.Entry.HTML != e.HTML || got.Entry.Question != "Ventes ?" || got.Report.Title != evil ||
+		len(got.Report.Sections) != 1 || got.Report.Sections[0].Paragraphs[0] != evil {
+		t.Errorf("report = %d %+v", res.StatusCode, got)
+	}
+	if h := res.Header; !strings.HasPrefix(h.Get("Content-Type"), "application/json") || h.Get("X-Content-Type-Options") != "nosniff" ||
+		h.Get("Content-Security-Policy") != appPolicy {
+		t.Errorf("headers = %v", h)
+	}
+}
+
+func TestReport_Refused(t *testing.T) {
+	a := newTestApp(t).open(t)
+	e := a.answer(t, `{"title":"T","period":"","summary":"S","complete":true,"notes":[],"blocks":[]}`)
+	base := strings.TrimSuffix(e.HTML, ".html")
+	if err := os.WriteFile(filepath.Join(a.dir, "alone.html"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{base, base + ".json", base + ".pdf", "alone.html", "x.html", "%25", "%C3%A9t%C3%A9%20.html", "%FF",
+		"..%2F" + e.HTML, ".%2F" + e.HTML, "%2Fetc%2Fpasswd"} {
+		if code, body := a.do(t, "GET", "/api/reports/"+name, "", nil); code != http.StatusNotFound || strings.Contains(body, "sections") {
+			t.Errorf("GET /api/reports/%s = %d %s, want 404", name, code, body)
+		}
+	}
+	if code, _ := a.do(t, "POST", "/api/reports/"+e.HTML, "{}", nil); code != http.StatusMethodNotAllowed {
+		t.Errorf("POST = %d, want 405", code)
+	}
+
+	// A damaged content is an error, not an empty report.
+	path := filepath.Join(a.dir, base+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trace map[string]any
+	if err := json.Unmarshal(data, &trace); err != nil {
+		t.Fatal(err)
+	}
+	trace["content"] = "damaged"
+	data, _ = json.Marshal(trace)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := a.do(t, "GET", "/api/reports/"+e.HTML, "", nil); code != http.StatusInternalServerError || !strings.Contains(body, "HTML") {
+		t.Errorf("damaged report = %d %s", code, body)
 	}
 }
 

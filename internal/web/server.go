@@ -30,6 +30,8 @@ const (
 	maxBody     = 64 << 10
 	keepAlive   = 20 * time.Second
 
+	missingReport = "Ce rapport n'existe pas ou plus."
+
 	appPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; " +
 		"form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
 	// A report has inline styles and nothing else: no script can run.
@@ -67,6 +69,7 @@ func New(o Options) *App {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /api/events", a.events)
 	mux.HandleFunc("GET /api/reports", a.reports)
+	mux.HandleFunc("GET /api/reports/{name}", a.report)
 	mux.HandleFunc("POST /api/run", a.run)
 	mux.HandleFunc("POST /api/stop", a.stop)
 	mux.HandleFunc("GET /reports/{name}", a.file)
@@ -157,6 +160,23 @@ func (a *App) reports(w http.ResponseWriter, _ *http.Request) {
 	reply(w, http.StatusOK, list)
 }
 
+// report sends the content of one report of the list, ready to show.
+func (a *App) report(w http.ResponseWriter, r *http.Request) {
+	entry, view, err := a.store.Read(r.PathValue("name"))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		fail(w, http.StatusNotFound, missingReport)
+	case err != nil:
+		slog.Error("read report", "error", err)
+		fail(w, http.StatusInternalServerError, "Le contenu de ce rapport est illisible. Ouvre son fichier HTML.")
+	default:
+		reply(w, http.StatusOK, struct {
+			Entry  report.Entry `json:"entry"`
+			Report report.View  `json:"report"`
+		}{entry, view})
+	}
+}
+
 func (a *App) run(w http.ResponseWriter, r *http.Request) {
 	if kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); kind != "application/json" {
 		fail(w, http.StatusUnsupportedMediaType, "Format de demande inattendu.")
@@ -206,7 +226,7 @@ func (a *App) file(w http.ResponseWriter, r *http.Request) {
 		if !errors.Is(err, os.ErrNotExist) {
 			slog.Error("open report", "error", err)
 		}
-		http.Error(w, "Ce rapport n'existe pas ou plus.", http.StatusNotFound)
+		http.Error(w, missingReport, http.StatusNotFound)
 		return
 	}
 	defer func() { _ = f.Close() }()

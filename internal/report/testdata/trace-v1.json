@@ -1,0 +1,279 @@
+{
+  "title": "Ventes",
+  "question": "Q ?",
+  "engine": "",
+  "model": "sonnet",
+  "model_id": "claude-sonnet-x",
+  "started_at": "0001-01-01T00:00:00Z",
+  "ended_at": "2026-12-30T14:32:00Z",
+  "status": "complete",
+  "cost_estimate_usd": null,
+  "tool_calls": [
+    {
+      "name": "get_sales",
+      "arguments": {
+        "t1": "a",
+        "t2": "b"
+      },
+      "duration_ms": 0,
+      "error": false
+    },
+    {
+      "name": "get_sales",
+      "arguments": null,
+      "duration_ms": 0,
+      "error": true
+    }
+  ],
+  "content": {
+    "title": "Ventes de tacos 2026",
+    "period": "du 1er janvier au 30 juin 2026",
+    "summary": "Résumé.",
+    "complete": true,
+    "notes": [
+      "Montants fictifs."
+    ],
+    "blocks": [
+      {
+        "type": "text",
+        "heading": "Contexte",
+        "paragraphs": [
+          "Un paragraphe."
+        ],
+        "bullets": [
+          "un",
+          "deux"
+        ]
+      },
+      {
+        "type": "kpi",
+        "items": [
+          {
+            "label": "Chiffre d'affaires",
+            "values": [
+              1000000,
+              2000000,
+              1500000
+            ],
+            "unit": "CLP",
+            "reference": {
+              "label": "2025",
+              "values": [
+                4000000
+              ]
+            }
+          },
+          {
+            "label": "Tickets",
+            "values": [
+              1234
+            ],
+            "unit": "tickets"
+          },
+          {
+            "label": "Nouveau",
+            "values": [
+              5
+            ],
+            "unit": "",
+            "reference": {
+              "label": "avant",
+              "values": [
+                0
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "heading": "Par produit",
+        "columns": [
+          {
+            "name": "Produit",
+            "unit": ""
+          },
+          {
+            "name": "2026",
+            "unit": "CLP",
+            "total": true
+          },
+          {
+            "name": "2025",
+            "unit": "CLP",
+            "total": true
+          },
+          {
+            "name": "Prix moyen",
+            "unit": "CLP"
+          }
+        ],
+        "rows": [
+          [
+            "Tacos XL",
+            3000000,
+            2000000,
+            8500
+          ],
+          [
+            "Tacos M",
+            1000000,
+            0,
+            6500
+          ],
+          [
+            "Boissons",
+            0,
+            2000000,
+            null
+          ]
+        ],
+        "derived": [
+          {
+            "name": "Part",
+            "kind": "share",
+            "column": 1
+          },
+          {
+            "name": "Écart",
+            "kind": "difference",
+            "column": 1,
+            "reference": 2
+          },
+          {
+            "name": "Évolution",
+            "kind": "change_pct",
+            "column": 1,
+            "reference": 2
+          }
+        ]
+      },
+      {
+        "type": "bars",
+        "heading": "Par mois",
+        "unit": "CLP",
+        "labels": [
+          "Jan",
+          "Fév",
+          "Mar",
+          "Avr",
+          "Mai",
+          "Juin"
+        ],
+        "series": [
+          {
+            "name": "2026",
+            "values": [
+              1200000,
+              1500000,
+              900000,
+              0,
+              -200000,
+              1800000
+            ]
+          }
+        ]
+      },
+      {
+        "type": "bars",
+        "heading": "Produits",
+        "unit": "CLP",
+        "labels": [
+          "Tacos XL poulet curry",
+          "Tacos M bœuf",
+          "Menu enfant avec une très longue description du produit"
+        ],
+        "series": [
+          {
+            "name": "x",
+            "values": [
+              3200000,
+              1500000,
+              250000
+            ]
+          }
+        ]
+      },
+      {
+        "type": "bars",
+        "heading": "Deux ans",
+        "unit": "CLP",
+        "labels": [
+          "Jan",
+          "Fév",
+          "Mar"
+        ],
+        "series": [
+          {
+            "name": "2025",
+            "values": [
+              12000,
+              15000,
+              9000
+            ]
+          },
+          {
+            "name": "2026",
+            "values": [
+              14000,
+              null,
+              9900
+            ]
+          }
+        ]
+      },
+      {
+        "type": "line",
+        "heading": "Par jour",
+        "unit": "tickets",
+        "labels": [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10"
+        ],
+        "series": [
+          {
+            "name": "midi",
+            "values": [
+              10,
+              12,
+              9,
+              14,
+              null,
+              20,
+              22,
+              18,
+              17,
+              25
+            ]
+          },
+          {
+            "name": "soir",
+            "values": [
+              30,
+              32,
+              29,
+              34,
+              31,
+              40,
+              42,
+              38,
+              37,
+              45
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "pdf": {
+    "created": true
+  }
+}
