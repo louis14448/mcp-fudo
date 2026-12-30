@@ -1,0 +1,260 @@
+package engine
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/louisbiancherin/mcp-fudo/internal/report"
+	"github.com/louisbiancherin/mcp-fudo/internal/tools"
+)
+
+const (
+	serverName  = "fudo"
+	toolPrefix  = "mcp__" + serverName + "__"
+	answerTool  = "StructuredOutput" // added by --json-schema
+	refusedMore = 2                  // turns with data calls allowed after the first refused one
+)
+
+// event holds the fields used from the stream-json output of Claude Code.
+type event struct {
+	Type    string `json:"type"`
+	Subtype string `json:"subtype"`
+
+	// system, init
+	APIKeySource string   `json:"apiKeySource"`
+	Model        string   `json:"model"`
+	Tools        []string `json:"tools"`
+	MCPServers   []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	} `json:"mcp_servers"`
+
+	// assistant and user
+	Message struct {
+		ID      string          `json:"id"`
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+	Error json.RawMessage `json:"error"`
+
+	RateLimit struct {
+		Status         string `json:"status"`
+		IsUsingOverage bool   `json:"isUsingOverage"`
+	} `json:"rate_limit_info"`
+
+	// result
+	IsError          bool            `json:"is_error"`
+	APIErrorStatus   int             `json:"api_error_status"`
+	Result           string          `json:"result"`
+	StructuredOutput json.RawMessage `json:"structured_output"`
+	TotalCostUSD     float64         `json:"total_cost_usd"`
+}
+
+type contentBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     map[string]any  `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
+	Content   json.RawMessage `json:"content"`
+}
+
+// pendingCall is a data call without its result.
+type pendingCall struct {
+	index int
+	turn  string
+	start time.Time
+}
+
+// stream follows the events of one run.
+type stream struct {
+	now    func() time.Time
+	onCall func(Call)
+
+	sawInit  bool
+	modelID  string
+	calls    []report.ToolCall
+	pending  map[string]pendingCall
+	good     int    // data calls that succeeded
+	lastFail string // text of the last failed data call
+
+	limit       string          // marker of the first refused call
+	refusedTurn string          // turn of the first refused call
+	laterTurns  map[string]bool // turns that still asked for data after it
+
+	sawResult    bool
+	costCap      bool
+	cost         float64
+	answer       json.RawMessage
+	errorText    string // what Claude Code said when it failed
+	loggedOut    bool
+	usageLimited bool
+}
+
+func newStream(onCall func(Call)) *stream {
+	return &stream{now: time.Now, onCall: onCall, pending: map[string]pendingCall{}, laterTurns: map[string]bool{}}
+}
+
+// halt is a reason to end the run before the model has finished.
+type halt struct {
+	partial bool // a hard limit, not a failure
+	reason  string
+}
+
+// line reads one line of output. It returns a halt when the run must end.
+func (s *stream) line(data []byte) *halt {
+	var e event
+	if json.Unmarshal(data, &e) != nil {
+		return nil // not an event
+	}
+	switch e.Type {
+	case "system":
+		if e.Subtype == "init" {
+			return s.init(e)
+		}
+	case "rate_limit_event":
+		if e.RateLimit.IsUsingOverage {
+			return &halt{reason: "L'abonnement Claude passe en utilisation payante supplémentaire. La question est arrêtée pour éviter une facture."}
+		}
+		if e.RateLimit.Status == "rejected" {
+			s.usageLimited = true
+		}
+	case "assistant":
+		return s.assistant(e)
+	case "user":
+		s.toolResults(e)
+	case "result":
+		s.result(e)
+	}
+	return nil
+}
+
+// init checks that the run is isolated and uses the subscription.
+func (s *stream) init(e event) *halt {
+	s.sawInit = true
+	s.modelID = e.Model
+	if e.APIKeySource != "none" {
+		return &halt{reason: "Claude Code n'utilise pas la connexion de l'abonnement (clé API détectée). La question est arrêtée pour éviter une facture."}
+	}
+	for _, t := range e.Tools {
+		if t != answerTool && !strings.HasPrefix(t, toolPrefix) {
+			return &halt{reason: "Claude Code propose un outil non prévu (" + t + "). La question est arrêtée par sécurité."}
+		}
+	}
+	for _, m := range e.MCPServers {
+		if m.Name != serverName {
+			return &halt{reason: "Claude Code a chargé un serveur MCP non prévu (" + m.Name + "). La question est arrêtée par sécurité."}
+		}
+		if m.Status != "connected" && m.Status != "pending" {
+			return &halt{reason: "Le serveur mcp-fudo-server n'a pas démarré. Vérifie config.yml."}
+		}
+	}
+	return nil
+}
+
+func (s *stream) assistant(e event) *halt {
+	var code string
+	_ = json.Unmarshal(e.Error, &code)
+	switch code {
+	case "":
+	case "authentication_failed", "oauth_org_not_allowed":
+		s.loggedOut = true
+	case "rate_limit", "billing_error":
+		s.usageLimited = true
+	}
+	var blocks []contentBlock
+	_ = json.Unmarshal(e.Message.Content, &blocks)
+	for _, b := range blocks {
+		if code != "" && b.Type == "text" {
+			s.errorText = b.Text
+		}
+		if b.Type != "tool_use" || !strings.HasPrefix(b.Name, toolPrefix) {
+			continue
+		}
+		s.pending[b.ID] = pendingCall{index: len(s.calls), turn: e.Message.ID, start: s.now()}
+		call := report.ToolCall{Name: strings.TrimPrefix(b.Name, toolPrefix), Args: b.Input}
+		s.calls = append(s.calls, call)
+		s.onCall(Call{Tool: call.Name, Args: call.ArgsText(), Number: len(s.calls)})
+
+		// Turns are counted, not calls: one turn can hold parallel calls.
+		if s.limit != "" && e.Message.ID != s.refusedTurn {
+			s.laterTurns[e.Message.ID] = true
+			if len(s.laterTurns) >= refusedMore {
+				return &halt{partial: true, reason: s.limitReason() + " Le modèle a continué à demander des données."}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *stream) toolResults(e event) {
+	var blocks []contentBlock
+	_ = json.Unmarshal(e.Message.Content, &blocks)
+	for _, b := range blocks {
+		p, found := s.pending[b.ToolUseID]
+		if b.Type != "tool_result" || !found {
+			continue
+		}
+		delete(s.pending, b.ToolUseID)
+		call := &s.calls[p.index]
+		call.DurationMS = s.now().Sub(p.start).Milliseconds()
+		call.Error = b.IsError
+		if !b.IsError {
+			s.good++
+			continue
+		}
+		// Only an error can hold a marker: FUDO text cannot imitate it.
+		s.lastFail = resultText(b.Content)
+		for _, marker := range []string{tools.MarkerCalls, tools.MarkerDeadline} {
+			if s.limit == "" && strings.Contains(s.lastFail, marker) {
+				s.limit, s.refusedTurn = marker, p.turn
+			}
+		}
+	}
+}
+
+// resultText reads the content of a tool result: a text or text blocks.
+func resultText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var blocks []contentBlock
+	_ = json.Unmarshal(raw, &blocks)
+	var b strings.Builder
+	for _, c := range blocks {
+		b.WriteString(c.Text)
+	}
+	return b.String()
+}
+
+func (s *stream) result(e event) {
+	s.sawResult = true
+	s.cost = e.TotalCostUSD
+	s.costCap = e.Subtype == "error_max_budget_usd"
+	if len(e.StructuredOutput) > 0 && string(e.StructuredOutput) != "null" {
+		s.answer = e.StructuredOutput
+	}
+	if e.IsError && e.Result != "" {
+		s.errorText = e.Result
+	}
+	if e.APIErrorStatus == 401 {
+		s.loggedOut = true
+	}
+	if e.APIErrorStatus == 429 {
+		s.usageLimited = true
+	}
+}
+
+// limitReason explains the limit that made the server refuse a call.
+func (s *stream) limitReason() string {
+	switch s.limit {
+	case tools.MarkerCalls:
+		return "Le nombre maximum d'appels aux données est atteint."
+	case tools.MarkerDeadline:
+		return "Le temps prévu pour lire les données est écoulé."
+	}
+	return ""
+}
