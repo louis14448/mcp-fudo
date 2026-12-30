@@ -49,6 +49,9 @@ type cellView struct {
 // longTable is the number of rows above which a table may be split.
 const longTable = 20
 
+// longKPIs is the same for key figures: two rows on paper.
+const longKPIs = 6
+
 // WriteHTML writes the standalone page of a run. content is nil when the run
 // ended without an answer: the page then lists the calls and no figure.
 func WriteHTML(w io.Writer, t Trace, content *Content) error {
@@ -127,6 +130,7 @@ func viewBlock(b Block) section {
 	case "text":
 		s.Paragraphs, s.Bullets, s.Long = b.Paragraphs, b.Bullets, true
 	case "kpi":
+		s.Long = len(b.Items) > longKPIs
 		for _, k := range b.Items {
 			s.KPIs = append(s.KPIs, viewKPI(k))
 		}
