@@ -80,6 +80,9 @@ func tipsSummary(ctx context.Context, client fudo.FudoClient, filter string) (st
 		return "", fmt.Errorf("parse the tips summary: %w", err)
 	}
 	count, total := doc.Data.Attributes["count"], doc.Data.Attributes["total"]
+	if total == nil && count == 0.0 { // a period without tips
+		total = 0
+	}
 	if count == nil || total == nil {
 		return "", errors.New("tips summary: FUDO answered without count or total")
 	}

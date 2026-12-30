@@ -136,11 +136,11 @@ Concurrent first calls share one login.
 
 **Sales fetch** — compact tickets and `group_by` totals read the public API `/v1alpha1/sales` (JSON:API, 500 sales per page, filtered on `createdAt`, product and payment names included), with the same login token. `full=true` reads the web-app `/sales` (30 sales per page), one Santiago day at a time, 3 days in parallel.
 
-**Santiago timezone and date ranges** — dated tools take `t1` and `t2` as `YYYY-MM-DD`, both inclusive. They are converted to the UTC start of the day in `America/Santiago` (daylight saving aware: `T04:00:00.000Z` in winter, `T03:00:00.000Z` in summer); `t2` becomes the start of the day after it. The tz database is embedded with `time/tzdata`, so the binary needs no system zone files.
+**Santiago timezone and date ranges** — dated tools take `t1` and `t2` as `YYYY-MM-DD`, both inclusive. They are converted to the UTC start of the day in `America/Santiago` (daylight saving aware: `T04:00:00.000Z` in winter, `T03:00:00.000Z` in summer); `t2` becomes the start of the day after it. The `/v1alpha1` filters refuse milliseconds and take an inclusive end, so they get whole seconds and the last second of `t2`. The tz database is embedded with `time/tzdata`, so the binary needs no system zone files.
 
-**Two API formats** — most endpoints return plain JSON objects/arrays; `/v1alpha1/expenses/` uses JSON:API with `data[]` + `included[]`. A `resolveJSONAPI` helper flattens to-one and to-many relationships (for example `payments`) before returning results.
+**Two API formats** — the older routes (`/sales_summary`, `/sales`, `/products`, `/ingredients`, `/rooms`, `/tables`, `/combo_groups`, `/price_lists`) return plain JSON objects or arrays. All others are under `/v1alpha1` and use JSON:API with `data[]` + `included[]`; the tools flatten them and keep the field names of the older routes.
 
-**Expenses pagination** — `GET /v1alpha1/expenses/` returns 50 records per page. `get_expenses` iterates automatically until all pages are fetched.
+**Pagination** — `/v1alpha1` lists other than sales are read 500 items at a time with the `page[after]` cursor of `links.next`, until the last page. A read stops with an error after 10,000 items, to protect the FUDO request quota.
 
 ## Stack
 

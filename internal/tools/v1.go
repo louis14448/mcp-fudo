@@ -6,6 +6,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -19,16 +20,21 @@ import (
 // v1Prefix is the base path of the current FUDO API.
 const v1Prefix = "/v1alpha1"
 
-// maxV1ListPages bounds the pages of one list read (20,000 items). FUDO allows
+// maxV1ListPages bounds the pages of one list read (10,000 items). FUDO allows
 // about 100 requests per 5 minutes, shared with its web app, so a longer read
 // must fail with a clear message instead of using up the quota. A variable so
 // tests can lower it.
-var maxV1ListPages = 40
+var maxV1ListPages = 20
+
+// v1ListTimeout bounds one list read, rate-limit waits included.
+const v1ListTimeout = 15 * time.Minute
 
 // fetchV1List reads every page of a /v1alpha1 list and returns them as one
 // document. Like the FUDO web app it pages with a cursor: page[after] is empty
 // on the first page, then comes from links.next. params is not modified.
 func fetchV1List(ctx context.Context, client fudo.FudoClient, path string, params url.Values) (jsonAPIDoc, error) {
+	ctx, cancel := context.WithTimeout(ctx, v1ListTimeout)
+	defer cancel()
 	p := maps.Clone(params)
 	if p == nil {
 		p = url.Values{}
@@ -47,6 +53,9 @@ func fetchV1List(ctx context.Context, client fudo.FudoClient, path string, param
 		if err := json.Unmarshal(data, &doc); err != nil {
 			return jsonAPIDoc{}, fmt.Errorf("parse %s page %d: %w", path, page, err)
 		}
+		if doc.Data == nil { // not an empty list, which is []
+			return jsonAPIDoc{}, fmt.Errorf("%s: page %d has no data list", path, page)
+		}
 		for _, res := range doc.Data {
 			if !seen[res.ID] {
 				seen[res.ID] = true
@@ -54,7 +63,10 @@ func fetchV1List(ctx context.Context, client fudo.FudoClient, path string, param
 			}
 		}
 		all.Included = append(all.Included, doc.Included...)
-		next := doc.nextCursor()
+		next, err := doc.nextCursor()
+		if err != nil {
+			return jsonAPIDoc{}, fmt.Errorf("%s: page %d: %w", path, page, err)
+		}
 		if next == "" {
 			// A full page without any links may hide more items.
 			if doc.Links == nil && len(doc.Data) >= v1PageSize {
@@ -67,21 +79,23 @@ func fetchV1List(ctx context.Context, client fudo.FudoClient, path string, param
 		}
 		cursor = next
 	}
-	return jsonAPIDoc{}, fmt.Errorf("%s: more than %d items, stopped to protect the FUDO request quota; use a shorter period", path, maxV1ListPages*v1PageSize)
+	return jsonAPIDoc{}, fmt.Errorf("%s: more than %d items, stopped to protect the FUDO request quota; for a list with dates, use a shorter period", path, maxV1ListPages*v1PageSize)
 }
 
-// nextCursor returns the page[after] value of links.next, or "" on the last page.
-func (d jsonAPIDoc) nextCursor() string {
+// nextCursor returns the page[after] value of links.next, or "" on the last
+// page. A next link without a readable cursor is an error: taking it for the
+// last page would silently cut the list.
+func (d jsonAPIDoc) nextCursor() (string, error) {
+	if d.Links["next"] == nil {
+		return "", nil
+	}
 	next, _ := d.Links["next"].(string)
-	_, query, ok := strings.Cut(next, "?")
-	if !ok {
-		return ""
-	}
+	_, query, _ := strings.Cut(next, "?")
 	values, err := url.ParseQuery(query)
-	if err != nil {
-		return ""
+	if err != nil || values.Get("page[after]") == "" {
+		return "", errors.New("the link to the next page has no readable cursor, stopped so the result is not silently truncated")
 	}
-	return values.Get("page[after]")
+	return values.Get("page[after]"), nil
 }
 
 // v1Objects flattens the resources of doc: numeric id, attributes, and each

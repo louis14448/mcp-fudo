@@ -61,6 +61,30 @@ func TestGetCashMovements(t *testing.T) {
 	}
 }
 
+// TestV1Tools_requestWhatTheyShow guards the include and fields parameters:
+// the fixtures hold the related data whatever the request asks.
+func TestV1Tools_requestWhatTheyShow(t *testing.T) {
+	client := newFixtureClient(t, nil)
+	defs := allDefs(client)
+	for _, tc := range []struct{ tool, path, param, want string }{
+		{"get_stock_movements", "stock-movements", "include", "product,ingredient,item,item.sale"},
+		{"get_stock_movements", "stock-movements", "fields[stockMovement]", "comment,createdAt,delta,eventType,expense,ingredient,item,product,reason,resulting"},
+		{"get_stock_movements", "stock-movements", "sort", "-createdAt"},
+		{"get_tips", "tips", "include", "paymentMethod"},
+		{"get_tips", "tips", "fields[tip]", "amount,createdAt,canceled,paymentMethod,sale"},
+		{"get_cash_counts", "cash-counts", "include", "cashRegister"},
+		{"get_cash_counts", "cash-counts", "fields[cashCount]", "canceled,openedAt,closedAt,init,income,expenditure,realLeftover,comment,incomeDetail,leftoverDetail,cashRegister"},
+		{"get_cash_movements", "cash-movements", "fields[cashMovement]", "amount,movementType,comment,createdAt,canceled,cashRegister,paymentMethod,createdBy"},
+		{"get_cash_registers", "cash-registers", "fields[cashRegister]", "name,active,isDefault"},
+		{"get_providers", "providers", "fields[provider]", "name,active,comment,email,phone,address,fiscalNumber,providerHouseAccountBalance"},
+	} {
+		callTool(t, defs, tc.tool, may27)
+		if got := client.params["/v1alpha1/"+tc.path].Get(tc.param); got != tc.want {
+			t.Errorf("%s %s = %q, want %q", tc.tool, tc.param, got, tc.want)
+		}
+	}
+}
+
 func withNow(t *testing.T, now time.Time) {
 	t.Helper()
 	prev := nowFunc
@@ -191,6 +215,23 @@ func TestGetCashCounts_saysThatNamesAreMissing(t *testing.T) {
 	}
 }
 
+func TestGetCashCounts_slowNamesDoNotHoldTheAnswer(t *testing.T) {
+	defer func(d time.Duration) { nameLookupTimeout = d }(nameLookupTimeout)
+	nameLookupTimeout = 10 * time.Millisecond
+	counts := countsClient(t, string(fixture(t, "v1alpha1/cash-counts")), `{"data":[]}`, nil)
+	client := &mockClient{getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
+		if path == "/v1alpha1/payment-methods" { // rate limited: waits for the caller to give up
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return counts.getFunc(ctx, path, params)
+	}}
+	out := callTool(t, cashDefs(client, NewCatalog(client, time.Hour)), "get_cash_counts", may27)
+	if !strings.Contains(out, "Names missing") || !strings.Contains(out, `"income":20000`) {
+		t.Errorf("output = %s", out)
+	}
+}
+
 func TestByPaymentTypeName_keepsIDOnCollision(t *testing.T) {
 	got := byPaymentTypeName(map[string]any{"1": 1.0, "25": 2.0}, map[string]string{"1": "Efectivo", "25": "Efectivo"})
 	if len(got) != 2 || got["Efectivo"] != 1.0 || got["25"] != 2.0 {
@@ -228,6 +269,11 @@ func TestGetTipsSummary(t *testing.T) {
 	}
 	if want := `{"data":{"attributes":{"filter":{"createdAt":"` + may27Filter + `"}},"type":"TipsSummary"}}`; body != want {
 		t.Errorf("body = %s, want %s", body, want)
+	}
+
+	answer = `{"data":{"type":"TipsSummary","id":"x","attributes":{"count":0,"total":null}}}`
+	if out := callTool(t, defs, "get_tips_summary", may27); out != `{"tipsCount":0,"total":0}` {
+		t.Errorf("period without tips = %s", out)
 	}
 
 	answer = `{"data":{"type":"TipsSummary","id":"x","attributes":{}}}`

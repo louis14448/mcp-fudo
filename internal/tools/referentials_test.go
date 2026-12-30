@@ -36,6 +36,9 @@ func TestReferentialTools_callCorrectEndpoints(t *testing.T) {
 			mock := &mockClient{
 				getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
 					calledPaths = append(calledPaths, path)
+					if strings.HasPrefix(path, "/v1alpha1/") {
+						return []byte(`{"data":[]}`), nil
+					}
 					return []byte(`{}`), nil
 				},
 			}

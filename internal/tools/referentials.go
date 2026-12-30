@@ -8,7 +8,7 @@ import (
 )
 
 // fullParam is the shared optional parameter that returns raw FUDO objects.
-var fullParam = Param{Name: "full", Description: "true = objets FUDO bruts complets (défaut : champs essentiels)"}
+var fullParam = Param{Name: "full", Description: "true = tous les champs lus dans FUDO (défaut : champs essentiels)"}
 
 // leanSpec describes the lean output of one cached referential.
 type leanSpec struct {

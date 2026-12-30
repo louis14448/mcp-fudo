@@ -74,6 +74,10 @@ func TestFetchV1List_neverTruncatesSilently(t *testing.T) {
 		"full page without links": {map[string]string{"": full + `}`}, "no link to a next page"},
 		"loop":                    {map[string]string{"": `{"data":[],"links":{"next":"?page[after]=a"}}`, "a": `{"data":[],"links":{"next":"?page[after]=a"}}`}, "links to itself"},
 		"too many pages":          {map[string]string{"": `{"data":[],"links":{"next":"?page[after]=a"}}`, "a": `{"data":[],"links":{"next":"?page[after]=b"}}`}, "shorter period"},
+		"next is an object":       {map[string]string{"": `{"data":[],"links":{"next":{"href":"?page[after]=b"}}}`}, "no readable cursor"},
+		"next without cursor":     {map[string]string{"": `{"data":[],"links":{"next":"?page[number]=2"}}`}, "no readable cursor"},
+		"broken next":             {map[string]string{"": `{"data":[],"links":{"next":"?page[after]=b;c"}}`}, "no readable cursor"},
+		"no data list":            {map[string]string{"": `{"errors":[{"detail":"x"}]}`}, "no data list"},
 		"not JSON":                {map[string]string{"": `<html>`}, "parse /v1alpha1/things page 1"},
 	}
 	for name, tc := range cases {

@@ -67,7 +67,7 @@ type Catalog struct {
 }
 
 type catalogEntry struct {
-	mu      sync.Mutex
+	lock    chan struct{} // holds one value while a caller loads or reads the entry
 	fetched time.Time
 	raw     []byte
 	items   []map[string]any
@@ -113,6 +113,11 @@ func (c *Catalog) Names(ctx context.Context, kind string) (map[string]string, er
 	return e.names, nil
 }
 
+// nameLookupTimeout bounds the wait for names: without it a rate-limited
+// referential would block for minutes an answer whose data is already read. A
+// variable so tests can lower it.
+var nameLookupTimeout = 30 * time.Second
+
 // nameLookup resolves names for one tool answer. A referential that fails does
 // not fail the tool: the ids stay, and the answer says which names are missing.
 type nameLookup struct {
@@ -122,6 +127,8 @@ type nameLookup struct {
 
 // names returns the names of kind, or nil when they cannot be read.
 func (l *nameLookup) names(ctx context.Context, kind string) map[string]string {
+	ctx, cancel := context.WithTimeout(ctx, nameLookupTimeout)
+	defer cancel()
 	names, err := l.cat.Names(ctx, kind)
 	if err != nil {
 		l.missing = append(l.missing, err.Error()) // names the kind
@@ -156,13 +163,17 @@ func (c *Catalog) load(ctx context.Context, kind string) (catalogSnapshot, error
 	c.mu.Lock()
 	e := c.entries[kind]
 	if e == nil {
-		e = &catalogEntry{}
+		e = &catalogEntry{lock: make(chan struct{}, 1)}
 		c.entries[kind] = e
 	}
 	c.mu.Unlock()
 
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	select {
+	case e.lock <- struct{}{}:
+		defer func() { <-e.lock }()
+	case <-ctx.Done():
+		return catalogSnapshot{}, fmt.Errorf("%s: %w", kind, ctx.Err())
+	}
 	if e.raw != nil && c.now().Sub(e.fetched) < c.ttl {
 		return catalogSnapshot{e.raw, e.items, e.names}, nil
 	}

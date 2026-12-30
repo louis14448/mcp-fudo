@@ -5,7 +5,8 @@ Connexion : `https://auth.fu.do/api`
 Auth : `Authorization: Bearer <token>` (JWT obtenu à la connexion)
 
 > ⚠️ En 2026, FUDO a déplacé la plupart des anciennes routes vers `/v1alpha1`. Les anciennes
-> répondent 404. État vérifié le 2026-12-30. Tous les exemples des sections `/v1alpha1` sont inventés.
+> répondent 404. État vérifié le 2026-12-30. Les clients, fournisseurs et montants
+> de vente des exemples sont inventés.
 
 | Ancienne route | État | Route actuelle |
 | --- | --- | --- |
