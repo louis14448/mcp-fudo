@@ -35,12 +35,13 @@ func tipsDefs(client fudo.FudoClient) []Definition {
 				}
 				tips := v1Objects(doc, map[string]string{"paymentMethodId": "paymentTypeId"})
 				sortByID(tips)
-				paymentTypes := v1Names(doc, "PaymentMethod")
+				var lookup nameLookup
+				paymentTypes := lookup.included(doc, "paymentMethod", "PaymentMethod")
 				out := make([]map[string]any, len(tips))
 				for i, tip := range tips {
 					out[i] = leanTip(tip, paymentTypes)
 				}
-				return compactJSON(out)
+				return lookup.output(out)
 			},
 		},
 		{

@@ -19,13 +19,13 @@ func TestGetStockMovements_lean(t *testing.T) {
 	client := newFixtureClient(t, nil)
 	out := callTool(t, allDefs(client), "get_stock_movements", may27)
 
-	want := `[` +
+	want := `{"data":[` +
 		`{"createdAt":"2026-05-27T22:30:30-04:00","delta":-3,"eventType":"manual","id":1007,"productId":999,"reason":"merma","resulting":0},` +
 		`{"createdAt":"2026-05-27T22:30:30-04:00","delta":-0.09,"eventType":"addition-create","id":1006,"ingredient":"CAJA DEMO","ingredientId":220,"resulting":99.82,"saleId":8002},` +
 		`{"createdAt":"2026-05-27T22:30:30-04:00","delta":-0.09,"eventType":"addition-create","id":1005,"ingredient":"CAJA DEMO","ingredientId":220,"resulting":99.91,"saleId":8002},` +
 		`{"createdAt":"2026-05-27T22:30:30-04:00","delta":5.5,"eventType":"expense-create","expenseId":77,"id":1004,"ingredient":"CAJA DEMO","ingredientId":220,"resulting":100},` +
 		`{"createdAt":"2026-05-27T22:30:30-04:00","delta":-1,"eventType":"addition-create","id":1003,"product":"REFRESCO DEMO","productId":404,"resulting":116,"saleId":8001}` +
-		`]`
+		`],"note":"Names missing, ids shown instead: product: 1 not named by FUDO"}`
 	if out != want {
 		t.Errorf("output =\n%s\nwant\n%s", out, want)
 	}
@@ -38,11 +38,11 @@ func TestGetStockMovements_summary(t *testing.T) {
 	out := callTool(t, allDefs(newFixtureClient(t, nil)), "get_stock_movements",
 		map[string]any{"t1": "2026-05-27", "t2": "2026-05-27", "summary": "true"})
 
-	want := `[` +
+	want := `{"data":[` +
 		`{"byEvent":{"manual":-3},"delta":-3,"movements":1,"productId":999},` +
 		`{"byEvent":{"addition-create":-1},"delta":-1,"movements":1,"product":"REFRESCO DEMO","productId":404},` +
 		`{"byEvent":{"addition-create":-0.18,"expense-create":5.5},"delta":5.32,"ingredient":"CAJA DEMO","ingredientId":220,"movements":3}` +
-		`]`
+		`],"note":"Names missing, ids shown instead: product: 1 not named by FUDO"}`
 	if out != want {
 		t.Errorf("output =\n%s\nwant\n%s", out, want)
 	}
@@ -213,6 +213,13 @@ func TestGetCashCounts_saysThatNamesAreMissing(t *testing.T) {
 	if !strings.Contains(out, `"note":"Names missing, ids shown instead: payment_types: `) {
 		t.Errorf("no note about the missing names: %s", out)
 	}
+
+	unnamed := strings.Replace(string(fixture(t, "v1alpha1/cash-counts")), `"type":"CashRegister","id":"3","attributes"`, `"type":"CashRegister","id":"4","attributes"`, 1)
+	client = countsClient(t, unnamed, `{"data":[]}`, nil)
+	out = callTool(t, cashDefs(client, NewCatalog(client, time.Hour)), "get_cash_counts", may27)
+	if !strings.Contains(out, `"cashRegisterId":3`) || !strings.Contains(out, "cashRegister: 1 not named by FUDO") {
+		t.Errorf("no note about the cash register: %s", out)
+	}
 }
 
 func TestGetCashCounts_slowNamesDoNotHoldTheAnswer(t *testing.T) {
@@ -243,7 +250,7 @@ func TestGetTips_lean(t *testing.T) {
 	client := newFixtureClient(t, nil)
 	out := callTool(t, allDefs(client), "get_tips", may27)
 
-	want := `[{"amount":300.5,"canceled":true,"createdAt":"2026-05-27T21:00:00-04:00","id":90,"paymentTypeId":99},{"amount":1200,"createdAt":"2026-05-27T22:30:02-04:00","id":91,"paymentType":"Tarjeta demo","saleId":8001}]`
+	want := `{"data":[{"amount":300.5,"canceled":true,"createdAt":"2026-05-27T21:00:00-04:00","id":90,"paymentTypeId":99},{"amount":1200,"createdAt":"2026-05-27T22:30:02-04:00","id":91,"paymentType":"Tarjeta demo","saleId":8001}],"note":"Names missing, ids shown instead: paymentMethod: 1 not named by FUDO"}`
 	if out != want {
 		t.Errorf("output =\n%s\nwant\n%s", out, want)
 	}

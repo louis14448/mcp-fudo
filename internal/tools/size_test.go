@@ -20,7 +20,7 @@ func TestOutputSize(t *testing.T) {
 	}{
 		{"get_sales", "v1alpha1/sales", map[string]any{"t1": "2026-11-26", "t2": "2026-11-26"}, 0.80},
 		{"get_stock_movements", "v1alpha1/stock-movements", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"}, 0.60},
-		{"get_tips", "v1alpha1/tips", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"}, 0.60},
+		{"get_tips", "v1alpha1/tips", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"}, 0.45}, // the note about a missing name weighs on two tips,
 		{"get_cash_counts", "v1alpha1/cash-counts", may27, 0},
 		{"get_products", "products", map[string]any{}, 0},
 		{"get_ingredients", "ingredients", map[string]any{}, 0},

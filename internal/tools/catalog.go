@@ -137,6 +137,24 @@ func (l *nameLookup) names(ctx context.Context, kind string) map[string]string {
 	return names
 }
 
+// included returns the names of the resources of type typ that doc includes
+// for relationship rel. A reference without a name counts as missing too.
+func (l *nameLookup) included(doc jsonAPIDoc, rel, typ string) map[string]string {
+	names := v1Names(doc, typ)
+	unnamed := map[string]bool{}
+	for _, res := range doc.Data {
+		if ref := relRef(res, rel); ref != "" {
+			if id := strings.TrimPrefix(ref, typ+":"); names[id] == "" {
+				unnamed[id] = true
+			}
+		}
+	}
+	if len(unnamed) > 0 {
+		l.missing = append(l.missing, fmt.Sprintf("%s: %d not named by FUDO", rel, len(unnamed)))
+	}
+	return names
+}
+
 // output encodes data, wrapped with a note when some names are missing.
 func (l *nameLookup) output(data any) (string, error) {
 	if len(l.missing) == 0 {

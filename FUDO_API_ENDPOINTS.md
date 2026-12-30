@@ -434,7 +434,7 @@ Content-Type: application/json
 
 ## Fournisseurs (`provider`)
 
-Les noms sont dans `included` ; la liste complète est en section 14.
+Les noms sont dans `included`. La route de la liste complète est en section 14.
 
 ---
 

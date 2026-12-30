@@ -48,14 +48,16 @@ func cashDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 					return "", err
 				}
 				full := boolParam(params, "full")
-				counts, registers, err := fetchCashCounts(ctx, client, t1, t2, full)
+				doc, err := fetchCashCounts(ctx, client, t1, t2, full)
 				if err != nil {
 					return "", err
 				}
+				counts := v1Objects(doc, cashCountFields)
 				if full {
 					return compactJSON(counts)
 				}
 				lookup := nameLookup{cat: cat}
+				registers := lookup.included(doc, "cashRegister", "CashRegister")
 				paymentTypes := lookup.names(ctx, kindPaymentTypes)
 				out := make([]map[string]any, len(counts))
 				for i, c := range counts {
@@ -81,17 +83,17 @@ var cashCountFields = map[string]string{"expenditure": "outcome"}
 
 // fetchCashCounts returns the cash counts closed from t1 to t2 (inclusive
 // Santiago days) and those opened in that period and still open, latest opening
-// first, with the names of their cash registers. FUDO refuses a filter on
+// first. FUDO refuses a filter on
 // createdAt here (checked live 2026-12-30) and an open count has no closedAt,
 // so the open ones need their own request.
-func fetchCashCounts(ctx context.Context, client fudo.FudoClient, t1, t2 string, full bool) ([]map[string]any, map[string]string, error) {
+func fetchCashCounts(ctx context.Context, client fudo.FudoClient, t1, t2 string, full bool) (jsonAPIDoc, error) {
 	filter, err := v1DayFilter(t1, t2)
 	if err != nil {
-		return nil, nil, err
+		return jsonAPIDoc{}, err
 	}
 	from, to, err := dayRange(t1, t2)
 	if err != nil {
-		return nil, nil, err
+		return jsonAPIDoc{}, err
 	}
 	fields := "canceled,openedAt,closedAt,init,income,expenditure,realLeftover,comment,incomeDetail,leftoverDetail,cashRegister"
 	if full {
@@ -110,11 +112,11 @@ func fetchCashCounts(ctx context.Context, client fudo.FudoClient, t1, t2 string,
 	// in both answers, never in none.
 	open, err := read("is.null")
 	if err != nil {
-		return nil, nil, err
+		return jsonAPIDoc{}, err
 	}
 	doc, err := read(filter)
 	if err != nil {
-		return nil, nil, err
+		return jsonAPIDoc{}, err
 	}
 	closed := make(map[string]bool, len(doc.Data))
 	for _, res := range doc.Data {
@@ -129,7 +131,7 @@ func fetchCashCounts(ctx context.Context, client fudo.FudoClient, t1, t2 string,
 	sort.SliceStable(doc.Data, func(i, j int) bool {
 		return attrTime(doc.Data[i].Attributes, "openedAt").After(attrTime(doc.Data[j].Attributes, "openedAt"))
 	})
-	return v1Objects(doc, cashCountFields), v1Names(doc, "CashRegister"), nil
+	return doc, nil
 }
 
 // nowFunc is the clock; tests replace it.

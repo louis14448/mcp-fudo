@@ -36,16 +36,17 @@ func stockDefs(client fudo.FudoClient) []Definition {
 					return "", err
 				}
 				movements := v1Objects(doc, nil)
-				products, ingredients := v1Names(doc, "Product"), v1Names(doc, "Ingredient")
+				var lookup nameLookup
+				products, ingredients := lookup.included(doc, "product", "Product"), lookup.included(doc, "ingredient", "Ingredient")
 				if boolParam(params, "summary") {
-					return compactJSON(summarizeStock(movements, products, ingredients))
+					return lookup.output(summarizeStock(movements, products, ingredients))
 				}
 				sales := itemSales(doc)
 				out := make([]map[string]any, len(movements))
 				for i, m := range movements {
 					out[i] = leanStockMovement(m, products, ingredients, sales)
 				}
-				return compactJSON(out)
+				return lookup.output(out)
 			},
 		},
 	}
