@@ -6,41 +6,62 @@
 <title>FUDO Rapports</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
-<script src="/static/app.js" defer></script>
+<script type="module" src="/static/app.js"></script>
 </head>
 <body>
-<main>
-<h1>FUDO Rapports</h1>
+<aside>
+<a id="brand" href="/">FUDO Rapports</a>
 
 <form id="form">
-  <label for="question">Question</label>
-  <textarea id="question" rows="3" maxlength="{{.MaxQuestion}}" required autofocus
-    placeholder="Exemple : ventes de tacos XL par mois en 2026"></textarea>
+  <label for="question">Ta question</label>
+  <textarea id="question" rows="3" maxlength="{{.MaxQuestion}}" required autofocus></textarea>
   <div class="actions">
-    <label for="model">Modèle</label>
-    <select id="model">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    <select id="model" aria-label="Modèle">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
     <button id="run" type="submit">Lancer</button>
   </div>
 </form>
 
-<section id="progress" hidden>
-  <div>
-    <p id="step"></p>
-    <p id="counters"></p>
+<p id="offline" class="notice" role="status" hidden></p>
+<div id="notice" class="notice" hidden>
+  <p><span id="notice-text"></span> <span id="notice-clock"></span></p>
+  <button id="notice-open" type="button"></button>
+</div>
+
+<nav aria-label="Rapports">
+  <input id="search" type="search" placeholder="Chercher un rapport" aria-label="Chercher un rapport" autocomplete="off">
+  <ul id="reports"></ul>
+  <p id="empty" hidden></p>
+</nav>
+</aside>
+
+<main>
+<p id="announce" class="unseen" role="status"></p>
+
+<section id="home">
+  <div id="message" hidden>
+    <p id="message-text"></p>
+    <p id="message-detail"></p>
   </div>
-  <button id="stop" type="button">Arrêter</button>
+  <h1>Que veux-tu savoir ?</h1>
+  <p>Écris ta question, ou pars d'un exemple.</p>
+  <ul id="examples">
+    <li><button type="button">Ventes de tacos XL par mois sur les 12 derniers mois</button></li>
+    <li><button type="button">Les 10 produits les plus vendus le mois dernier</button></li>
+    <li><button type="button">Chiffre d'affaires par semaine depuis 3 mois</button></li>
+    <li><button type="button">Quels jours de la semaine vend-on le plus ?</button></li>
+  </ul>
 </section>
 
-<p id="offline" role="status" hidden></p>
-
-<section id="outcome" role="status" hidden>
-  <p id="message"></p>
-  <p id="detail"></p>
+<section id="progress" hidden>
+  <h1>Rapport en préparation</h1>
+  <ol id="steps"></ol>
+  <div class="foot">
+    <p id="counters"></p>
+    <button id="stop" type="button">Arrêter</button>
+  </div>
 </section>
 
-<h2>Rapports</h2>
-<ul id="reports"></ul>
-<p id="empty" hidden>Aucun rapport pour l'instant.</p>
+<article id="report" hidden></article>
 </main>
 </body>
 </html>

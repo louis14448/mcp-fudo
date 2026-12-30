@@ -78,13 +78,16 @@ func drawChart(b Block) chart {
 	switch {
 	case b.Type == "line":
 		c.drawLines(b)
-	case longestLabel(b.Labels) > verticalMax || crowded(b.Labels):
+	case inRows(b):
 		c.drawRows(b)
 	default:
 		c.drawColumns(b)
 	}
 	return c
 }
+
+// inRows tells whether bars are horizontal: their labels are long.
+func inRows(b Block) bool { return longestLabel(b.Labels) > verticalMax || crowded(b.Labels) }
 
 // crowded tells whether a few labels are too wide to fit under columns. With
 // many labels, usually dates, columns keep only some of them.
@@ -190,7 +193,7 @@ func tip(b Block, s Series, i int) string {
 }
 
 func (c *chart) drawColumns(b Block) {
-	left, y := c.verticalAxis(ticks(bounds(b.Series, true)))
+	left, y := c.verticalAxis(axisValues(b))
 	band := (c.Width - left) / float64(len(b.Labels))
 	n := float64(len(b.Series))
 	gap := barGap
@@ -254,7 +257,7 @@ func (c *chart) drawRows(b Block) {
 		left = max(left, textWidth(texts[i]))
 	}
 	left += 8
-	values := ticks(bounds(b.Series, true))
+	values := axisValues(b)
 	lo, hi := values[0], values[len(values)-1]
 	right := c.Width - 16
 	if c.Labelled {
@@ -299,7 +302,11 @@ func (c *chart) drawRows(b Block) {
 	}
 }
 
-func (c *chart) drawLines(b Block) {
+// axisValues returns the values written on the axis of a chart.
+func axisValues(b Block) []float64 {
+	if b.Type != "line" {
+		return ticks(bounds(b.Series, true))
+	}
 	lo, hi := bounds(b.Series, false)
 	// Start at zero unless the values are close together and far from it.
 	if lo > 0 && lo < hi*0.7 {
@@ -308,7 +315,11 @@ func (c *chart) drawLines(b Block) {
 	if hi < 0 && hi > lo*0.7 {
 		hi = 0
 	}
-	left, y := c.verticalAxis(ticks(lo, hi))
+	return ticks(lo, hi)
+}
+
+func (c *chart) drawLines(b Block) {
+	left, y := c.verticalAxis(axisValues(b))
 	band := (c.Width - left) / float64(len(b.Labels))
 	x := func(i int) float64 { return left + band*(float64(i)+0.5) }
 	if c.Labelled {

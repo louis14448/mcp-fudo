@@ -32,6 +32,7 @@ func NewStore(dir string, chrome []string) *Store {
 // folder; PDF is empty when it was not created.
 type Entry struct {
 	Title     string    `json:"title"`
+	Question  string    `json:"question"`
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
 	HTML      string    `json:"html"`
@@ -113,7 +114,7 @@ func (s *Store) Save(ctx context.Context, t Trace, content *Content) (Entry, err
 }
 
 func entry(base string, t Trace) Entry {
-	e := Entry{Title: t.Title, Status: t.Status, CreatedAt: t.EndedAt, HTML: base + ".html", PDFError: t.PDF.Error}
+	e := Entry{Title: t.Title, Question: t.Question, Status: t.Status, CreatedAt: t.EndedAt, HTML: base + ".html", PDFError: t.PDF.Error}
 	if t.PDF.Created {
 		e.PDF = base + ".pdf"
 	}
@@ -195,12 +196,8 @@ func (s *Store) List() ([]Entry, error) {
 		if info, err := f.Info(); err != nil || info.Size() > maxTraceSize {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(s.dir, f.Name()))
-		if err != nil {
-			continue
-		}
-		var t Trace
-		if json.Unmarshal(data, &t) != nil || t.Title == "" || t.EndedAt.IsZero() {
+		t, err := readTrace(filepath.Join(s.dir, f.Name()))
+		if err != nil || t.Title == "" || t.EndedAt.IsZero() {
 			continue
 		}
 		t.PDF.Created = present[base+".pdf"]
@@ -211,6 +208,47 @@ func (s *Store) List() ([]Entry, error) {
 		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(len(b.HTML), len(a.HTML)), cmp.Compare(b.HTML, a.HTML))
 	})
 	return out, nil
+}
+
+// ErrUnreadable means that the content of a listed report is damaged.
+var ErrUnreadable = errors.New("report: unreadable content")
+
+// Read returns a report of the list, prepared from its trace. name is the HTML
+// file name; as in Open, it is only compared with the list.
+func (s *Store) Read(name string) (Entry, View, error) {
+	entries, err := s.List()
+	if err != nil {
+		return Entry{}, View{}, err
+	}
+	i := slices.IndexFunc(entries, func(e Entry) bool { return e.HTML == name })
+	if i < 0 {
+		return Entry{}, View{}, os.ErrNotExist
+	}
+	e := entries[i]
+	t, err := readTrace(filepath.Join(s.dir, strings.TrimSuffix(e.HTML, ".html")+".json"))
+	if err != nil {
+		return e, View{}, fmt.Errorf("%w: %w", ErrUnreadable, err)
+	}
+	if len(t.Content) == 0 || string(t.Content) == "null" {
+		if t.Status != StatusPartial {
+			return e, View{}, fmt.Errorf("%w: no content in a complete report", ErrUnreadable)
+		}
+		return e, NewView(t, nil), nil // the run ended without an answer
+	}
+	content, err := ParseContent(t.Content)
+	if err != nil {
+		return e, View{}, fmt.Errorf("%w: %w", ErrUnreadable, err)
+	}
+	return e, NewView(t, content), nil
+}
+
+func readTrace(path string) (Trace, error) {
+	var t Trace
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return t, err
+	}
+	return t, json.Unmarshal(data, &t)
 }
 
 // Open opens a file of the list. name is only compared with the list: it is

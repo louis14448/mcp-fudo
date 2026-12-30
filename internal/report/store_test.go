@@ -102,6 +102,80 @@ func TestStore_OpenOnlyServesTheList(t *testing.T) {
 			_ = f.Close()
 			t.Errorf("Open(%q) = %v, want not exist", name, err)
 		}
+		if _, _, err := s.Read(name); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Read(%q) = %v, want not exist", name, err)
+		}
+	}
+}
+
+func TestStore_Read(t *testing.T) {
+	dir := t.TempDir()
+	s := NewStore(dir, fakeChrome)
+	tr := testTrace()
+	tr.Content = json.RawMessage(sample)
+	full := save(t, s, tr)
+	entry, view, err := s.Read(full.HTML)
+	if err != nil || entry != full || entry.Question != "Q ?" {
+		t.Fatalf("entry = %+v, %v, want %+v", entry, err, full)
+	}
+	want, _ := json.Marshal(NewView(tr, parse(t, sample)))
+	if got, _ := json.Marshal(view); string(got) != string(want) {
+		t.Errorf("view = %s\nwant %s", got, want)
+	}
+
+	tr.Status, tr.PartialReason, tr.Content = StatusPartial, "Limite de temps atteinte.", nil
+	minimal, err := s.Save(context.Background(), tr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, view, err = s.Read(minimal.HTML); err != nil || view.PartialReason != tr.PartialReason || view.Sections[0].Heading != "Appels effectués" {
+		t.Errorf("report without an answer = %+v, %v", view, err)
+	}
+
+	// Without content, a complete report is damaged: its file holds figures.
+	tr.Status, tr.PartialReason = StatusComplete, ""
+	for _, content := range []string{`"text"`, `{"title":1}`, `null`} {
+		tr.Content = json.RawMessage(content)
+		damaged := save(t, s, tr)
+		if entry, _, err := s.Read(damaged.HTML); !errors.Is(err, ErrUnreadable) || entry.HTML != damaged.HTML {
+			t.Errorf("content %s: %+v, %v, want ErrUnreadable", content, entry, err)
+		}
+	}
+}
+
+func TestStore_ReadLimitsTheCalls(t *testing.T) {
+	s := NewStore(t.TempDir(), fakeChrome)
+	tr := testTrace()
+	tr.Status, tr.ToolCalls = StatusPartial, make([]ToolCall, maxCallRows+3)
+	e, err := s.Save(context.Background(), tr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, view, err := s.Read(e.HTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := view.Sections[0]
+	if len(calls.Table.Rows) != maxCallRows || !strings.Contains(strings.Join(calls.Paragraphs, " "), "Les 3 derniers appels ne sont pas affichés.") {
+		t.Errorf("%d rows, %q", len(calls.Table.Rows), calls.Paragraphs)
+	}
+}
+
+// The trace was written by the version before reports were read in the app.
+func TestStore_ReadFormerTrace(t *testing.T) {
+	dir := t.TempDir()
+	data, err := os.ReadFile(filepath.Join("testdata", "trace-v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"a.json": data, "a.html": []byte("x")} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry, view, err := NewStore(dir, fakeChrome).Read("a.html")
+	if err != nil || entry.Title != "Ventes" || len(view.Sections) != 8 || view.CallsLine != "Appels aux données FUDO : 2, dont 1 en échec." {
+		t.Errorf("former report = %+v, %+v, %v", entry, view, err)
 	}
 }
 
