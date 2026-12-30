@@ -132,11 +132,7 @@ func jsonAPIKey(ref map[string]any) string {
 type jsonAPIDoc struct {
 	Data     []jsonAPIResource `json:"data"`
 	Included []jsonAPIResource `json:"included"`
-	Meta     struct {
-		Total int `json:"total"`
-		Page  int `json:"page"`
-		Size  int `json:"size"`
-	} `json:"meta"`
+	Links    map[string]any    `json:"links,omitempty"`
 }
 
 type jsonAPIResource struct {

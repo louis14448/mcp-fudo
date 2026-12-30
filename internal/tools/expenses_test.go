@@ -14,21 +14,15 @@ func TestGetExpenses_fetchesAllPages(t *testing.T) {
 			{Type: "Expense", ID: "1", Attributes: map[string]any{"amount": 100.0}},
 			{Type: "Expense", ID: "2", Attributes: map[string]any{"amount": 200.0}},
 		},
-		Included: []jsonAPIResource{},
+		Links: map[string]any{"next": "https://example.test/expenses/?page%5Bafter%5D=2"},
 	}
-	page1.Meta.Total = 3
-	page1.Meta.Page = 1
-	page1.Meta.Size = 2
 
 	page2 := jsonAPIDoc{
 		Data: []jsonAPIResource{
 			{Type: "Expense", ID: "3", Attributes: map[string]any{"amount": 300.0}},
 		},
-		Included: []jsonAPIResource{},
+		Links: map[string]any{"next": nil},
 	}
-	page2.Meta.Total = 3
-	page2.Meta.Page = 2
-	page2.Meta.Size = 2
 
 	callCount := 0
 	mock := &mockClient{
@@ -37,7 +31,7 @@ func TestGetExpenses_fetchesAllPages(t *testing.T) {
 				t.Errorf("path = %q, want /v1alpha1/expenses/", path)
 			}
 			callCount++
-			if params.Get("page[number]") == "1" {
+			if params.Get("page[after]") == "" {
 				return json.Marshal(page1)
 			}
 			return json.Marshal(page2)
@@ -83,7 +77,6 @@ func TestGetExpenses_resolvesProviderRelationship(t *testing.T) {
 			{Type: "Provider", ID: "127", Attributes: map[string]any{"name": "PROVEEDOR DEMO"}},
 		},
 	}
-	doc.Meta.Total = 1
 
 	mock := &mockClient{
 		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
@@ -158,7 +151,7 @@ func TestGetExpenses_inclusiveFilterAndPayments(t *testing.T) {
 		t.Fatalf("Handler() error = %v", err)
 	}
 	// createdAt has second precision: the last second of 2026-05-31 in Santiago.
-	if want := "and(gte.2026-05-01T04:00:00.000Z,lte.2026-06-01T03:59:59.000Z)"; filter != want {
+	if want := "and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)"; filter != want {
 		t.Errorf("filter[createdAt] = %q, want %q", filter, want)
 	}
 	var items []map[string]any
@@ -185,7 +178,7 @@ func TestGetExpensesSummary_inclusiveFilter(t *testing.T) {
 		t.Fatalf("Handler() error = %v", err)
 	}
 	filter := body["data"].(map[string]any)["attributes"].(map[string]any)["filter"].(map[string]any)
-	if want := "and(gte.2026-12-01T03:00:00.000Z,lte.2027-01-01T02:59:59.000Z)"; filter["createdAt"] != want {
+	if want := "and(gte.2026-12-01T03:00:00Z,lte.2027-01-01T02:59:59Z)"; filter["createdAt"] != want {
 		t.Errorf("createdAt = %v, want %q", filter["createdAt"], want)
 	}
 }
