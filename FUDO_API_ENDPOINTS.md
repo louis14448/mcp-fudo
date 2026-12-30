@@ -265,7 +265,7 @@ GET /tables
 - `column` / `row` : position dans le plan de salle
 - `shape` : `"1"` = carré, `"0"` = rond
 
-> ℹ️ Ce référentiel permet de résoudre les `tableId` présents dans les ventes. Les catégories produits sont dans `/product_categories` (section 21), pas ici.
+> ℹ️ Ce référentiel permet de résoudre les `tableId` présents dans les ventes. Les catégories produits sont dans `/v1alpha1/product-categories` (section 21), pas ici.
 
 ---
 
