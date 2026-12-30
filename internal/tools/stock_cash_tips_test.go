@@ -34,6 +34,14 @@ func TestGetStockMovements_lean(t *testing.T) {
 	}
 }
 
+func TestGetStockMovements_keepsTheItemWithoutItsSale(t *testing.T) {
+	movements := `{"data":[{"type":"StockMovement","id":"1","attributes":{"delta":-1},"relationships":{"item":{"data":{"type":"Item","id":"601"}}}}]}`
+	client := newFixtureClient(t, map[string][]byte{"/v1alpha1/stock-movements": []byte(movements)})
+	if out := callTool(t, allDefs(client), "get_stock_movements", may27); out != `[{"delta":-1,"id":1,"itemId":601}]` {
+		t.Errorf("output = %s", out)
+	}
+}
+
 func TestGetStockMovements_summary(t *testing.T) {
 	out := callTool(t, allDefs(newFixtureClient(t, nil)), "get_stock_movements",
 		map[string]any{"t1": "2026-05-27", "t2": "2026-05-27", "summary": "true"})

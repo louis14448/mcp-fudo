@@ -75,6 +75,8 @@ func leanStockMovement(m map[string]any, products, ingredients, sales map[string
 	}
 	if id := sales[idKey(m["itemId"])]; id != "" {
 		out["saleId"] = jsonID(id)
+	} else if id := m["itemId"]; id != nil {
+		out["itemId"] = id // a sale line whose sale FUDO did not include
 	}
 	return out
 }
