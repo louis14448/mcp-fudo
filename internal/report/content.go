@@ -92,16 +92,20 @@ type Series struct {
 
 func (s *Series) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		Name   string `json:"name"`
-		Values []Cell `json:"values"`
+		Name   string            `json:"name"`
+		Values []json.RawMessage `json:"values"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
 	*s = Series{Name: raw.Name, Values: make([]*float64, len(raw.Values))}
-	for i, c := range raw.Values {
-		if c.Text != "" {
+	for i, v := range raw.Values {
+		if v[0] == '"' { // even empty: it would read as a missing figure
 			return errors.New("text in a series")
+		}
+		var c Cell
+		if err := json.Unmarshal(v, &c); err != nil {
+			return err
 		}
 		s.Values[i] = c.Number
 	}

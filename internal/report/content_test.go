@@ -81,3 +81,16 @@ func TestBlockChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestSeries_RefusesText(t *testing.T) {
+	for _, v := range []string{`""`, `"12"`, `1,""`} {
+		var s Series
+		if err := json.Unmarshal([]byte(`{"name":"a","values":[`+v+`]}`), &s); err == nil {
+			t.Errorf("values [%s] accepted: %v", v, s.Values)
+		}
+	}
+	var s Series
+	if err := json.Unmarshal([]byte(`{"name":"a","values":[1,null,[2,3]]}`), &s); err != nil || s.Values[1] != nil || *s.Values[2] != 5 {
+		t.Errorf("got %v, %v", s.Values, err)
+	}
+}
