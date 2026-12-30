@@ -138,6 +138,13 @@ func TestStore_PDFFailureKeepsTheHTML(t *testing.T) {
 	}
 }
 
+func TestStore_PDFWithAHelperLeftBehind(t *testing.T) {
+	s := NewStore(t.TempDir(), []string{"sh", "-c", fakeChrome[2] + "; sleep 20 & exit 0", "chrome"})
+	if e := save(t, s, testTrace()); e.PDF == "" {
+		t.Errorf("valid PDF refused: %s", e.PDFError)
+	}
+}
+
 func TestStore_PrepareRemovesOnlyOldLeftovers(t *testing.T) {
 	dir := t.TempDir()
 	old := time.Now().Add(-2 * time.Hour)

@@ -2,6 +2,7 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -24,9 +25,16 @@ type access struct {
 	mu     sync.Mutex
 	key    string // of the pending one-time link, "" once used
 	cookie string // of the browser that used the last link, "" before
+
+	session    context.Context // ends when another link is used
+	endSession context.CancelFunc
 }
 
-func newAccess(host string) *access { return &access{host: host} }
+func newAccess(host string) *access {
+	a := &access{host: host}
+	a.session, a.endSession = context.WithCancel(context.Background())
+	return a
+}
 
 func randomKey() string {
 	b := make([]byte, 32)
@@ -55,13 +63,16 @@ func (a *access) useKey(key string) (cookie string, ok bool) {
 	}
 	a.key = ""
 	a.cookie = randomKey()
+	a.endSession()
+	a.session, a.endSession = context.WithCancel(context.Background())
 	return a.cookie, true
 }
 
-func (a *access) opened(cookie string) bool {
+// opened returns the session of cookie, if it is the current one.
+func (a *access) opened(cookie string) (session context.Context, ok bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.cookie != "" && same(cookie, a.cookie)
+	return a.session, a.cookie != "" && same(cookie, a.cookie)
 }
 
 // guard refuses every request that does not come from the opened browser.
@@ -92,11 +103,20 @@ func (a *access) guard(next http.Handler) http.Handler {
 			return
 		}
 		c, err := r.Cookie(cookieName)
-		if err != nil || !a.opened(c.Value) {
+		if err != nil {
 			refuse(w)
 			return
 		}
-		next.ServeHTTP(w, r)
+		session, ok := a.opened(c.Value)
+		if !ok {
+			refuse(w)
+			return
+		}
+		// The live events must end with the session too.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(session, cancel)()
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

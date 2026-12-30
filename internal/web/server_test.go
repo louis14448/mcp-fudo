@@ -183,6 +183,33 @@ func TestAccess_Refused(t *testing.T) {
 	}
 }
 
+func TestAccess_NewSessionEndsTheLiveEvents(t *testing.T) {
+	a := newTestApp(t).open(t)
+	res, err := a.client.Get(a.url + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	ended := make(chan error, 1)
+	go func() { _, err := io.Copy(io.Discard, res.Body); ended <- err }()
+	select {
+	case <-ended:
+		t.Fatal("the events ended too early")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if _, err := http.Get(a.NewLink()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil { // a clean end lets the page reconnect with a new cookie
+			t.Errorf("events ended with %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("the former browser still receives the events")
+	}
+}
+
 func TestAccess_ForeignHostAndOrigin(t *testing.T) {
 	a := newTestApp(t).open(t)
 	port := strings.TrimPrefix(a.url, "http://127.0.0.1")

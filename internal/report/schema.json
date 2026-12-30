@@ -26,7 +26,7 @@
               "required": ["label", "values", "unit"],
               "properties": {
                 "label": {"type": "string"},
-                "values": {"type": "array", "items": {"type": "number"}, "description": "One value, or several values that the app adds up"},
+                "values": {"type": "array", "items": {"anyOf": [{"type": "number"}, {"type": "null"}]}, "description": "One value, or several values that the app adds up"},
                 "unit": {"type": "string", "description": "CLP, %, or a French noun; empty for none"},
                 "reference": {
                   "type": "object",
@@ -34,7 +34,7 @@
                   "description": "The app computes the change in % against it",
                   "properties": {
                     "label": {"type": "string"},
-                    "values": {"type": "array", "items": {"type": "number"}}
+                    "values": {"type": "array", "items": {"anyOf": [{"type": "number"}, {"type": "null"}]}}
                   }
                 }
               }

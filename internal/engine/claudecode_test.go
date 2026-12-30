@@ -50,7 +50,7 @@ func success(answer string) string {
 // scripts are the runs that simply print events. The last field of an exit
 // other than 0 is written as "exit N".
 var scripts = map[string][]string{
-	"complete": {initLine, "not json", callEvent("m1", "a"), resultEvent("a", "bad argument", true), callEvent("m2", "b"), resultEvent("b", "{}", false), success(answerOK)},
+	"complete": {initLine, "not json", callEvent("m1", "a"), resultEvent("a", "bad argument", true), callEvent("m2", "b"), resultEvent("b", "{}", false), `{"type":"assistant","message":{"id":"m3","content":[{"type":"tool_use","id":"z","name":"StructuredOutput","input":{}}]}}`, success(answerOK)},
 	"missing":  {initLine, callEvent("m1", "a"), resultEvent("a", "{}", false), success(strings.Replace(answerOK, "true", "false", 1))},
 	"soft-limit": {initLine, callEvent("m1", "a"), resultEvent("a", "{}", false), callEvent("m2", "b"), callEvent("m2", "c"),
 		resultEvent("b", tools.MarkerCalls+" stop", true), resultEvent("c", tools.MarkerCalls+" stop", true),
@@ -77,6 +77,9 @@ var hanging = map[string][]string{
 	"foreign-tool":  {strings.Replace(initLine, `"StructuredOutput"`, `"Bash"`, 1)},
 	"foreign-mcp":   {strings.Replace(initLine, `"name":"fudo"`, `"name":"other"`, 1)},
 	"odd-init":      {strings.Replace(initLine, `"tools":["StructuredOutput","mcp__fudo__get_sales"]`, `"tools":[{"name":"x"}]`, 1)},
+	"no-tool-list":  {`{"type":"system","subtype":"init","apiKeySource":"none","mcp_servers":[]}`},
+	"no-mcp-list":   {`{"type":"system","subtype":"init","apiKeySource":"none","tools":[]}`},
+	"foreign-use":   {initLine, `{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"a","name":"Bash","input":{}}]}}`},
 	"odd-overage":   {initLine, `{"type":"rate_limit_event","rate_limit_info":{"status":3,"isUsingOverage":true}}`},
 	"closes-output": {initLine},
 	"server-down":   {strings.Replace(initLine, `"connected"`, `"failed"`, 1)},
@@ -223,6 +226,9 @@ func TestRun_HaltsKillTheGroup(t *testing.T) {
 		{"server-down", Failed, "mcp-fudo-server"},
 		{"odd-init", Failed, "format inconnu"},
 		{"odd-overage", Failed, "format inconnu"},
+		{"no-tool-list", Failed, "format inconnu"},
+		{"no-mcp-list", Failed, "format inconnu"},
+		{"foreign-use", Failed, "utilise un outil non prévu"},
 		{"insists", Partial, "continué à demander"},
 	} {
 		t.Run(c.mode, func(t *testing.T) {

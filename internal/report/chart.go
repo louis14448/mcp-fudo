@@ -58,6 +58,7 @@ const (
 	rowLabelMax  = 34 // longest label of a horizontal bar chart
 	rowsMax      = 20 // most labels that turn crowded columns into rows
 	axisRoom     = 60.0
+	rowsHeight   = 860.0 // a drawing cannot be split: it must fit on an A4 page
 	plotHeight   = 220.0
 	marginTop    = 18.0
 	marginBottom = 26.0
@@ -230,12 +231,18 @@ func (c *chart) drawColumns(b Block) {
 // drawRows draws horizontal bars, for long labels such as product names.
 func (c *chart) drawRows(b Block) {
 	n := float64(len(b.Series))
-	width := 16.0
+	width, gap := 16.0, barGap
 	if n > 1 {
 		width = 10
 	}
-	group := width*n + barGap*(n-1)
-	band := group + 10
+	band := width*n + gap*(n-1) + 10
+	if limit := rowsHeight / float64(len(b.Labels)); band > limit {
+		band = limit
+		if width = (band*0.75 - gap*(n-1)) / n; width < barGap {
+			gap, width = 0, band*0.75/n
+		}
+	}
+	group := width*n + gap*(n-1)
 	bottom := marginBottom
 	c.Height = 4 + band*float64(len(b.Labels)) + bottom
 
@@ -280,7 +287,7 @@ func (c *chart) drawRows(b Block) {
 			if v == nil {
 				continue
 			}
-			c.Bars = append(c.Bars, shape{Path: rowPath(top+float64(si)*(width+barGap), width, x(0), x(*v)), Color: si + 1, Tip: tip(b, s, i)})
+			c.Bars = append(c.Bars, shape{Path: rowPath(top+float64(si)*(width+gap), width, x(0), x(*v)), Color: si + 1, Tip: tip(b, s, i)})
 			if c.Labelled {
 				l := label{X: x(*v) + 5, Y: top + group/2 + 4, Anchor: "start", Text: formatNumber(*v, b.Unit), Strong: true}
 				if *v < 0 {

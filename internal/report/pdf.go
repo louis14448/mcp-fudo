@@ -47,6 +47,9 @@ func printPDF(ctx context.Context, command []string, htmlPath, pdfPath string, t
 	case errors.Is(runErr, exec.ErrNotFound) || errors.Is(runErr, os.ErrNotExist):
 		return fmt.Errorf("commande Chrome introuvable (%s)", command[0])
 	}
+	if errors.Is(runErr, exec.ErrWaitDelay) {
+		runErr = nil // Chrome succeeded, only a helper of its own was still there
+	}
 	if runErr != nil || !isPDF(pdfPath) {
 		tail := stderr.Bytes()
 		slog.Warn("chrome printed no PDF", "error", runErr, "stderr", string(tail[max(0, len(tail)-500):]))

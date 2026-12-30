@@ -235,6 +235,18 @@ func TestDrawColumns_GroupsDoNotOverlap(t *testing.T) {
 	}
 }
 
+func TestDrawChart_FitsOnAPage(t *testing.T) {
+	for series := 1; series <= maxSeries; series++ {
+		for _, n := range []int{1, 12, 20, 60} {
+			for _, width := range []int{10, 40} {
+				if c := drawChart(chartBlock("bars", series, n, width)); c.Height > 900 {
+					t.Errorf("%d series, %d labels of %d: height %v", series, n, width, c.Height)
+				}
+			}
+		}
+	}
+}
+
 func TestDrawLines_IsolatedPointHasADot(t *testing.T) {
 	b := chartBlock("line", 1, 40, 2)
 	b.Series[0].Values[9], b.Series[0].Values[11] = nil, nil

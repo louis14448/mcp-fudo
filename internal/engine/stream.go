@@ -172,6 +172,9 @@ func (s *stream) init(e initEvent) *halt {
 	if e.APIKeySource != "none" {
 		return unsafe("Claude Code n'utilise pas la connexion de l'abonnement (clé API détectée). La question est arrêtée pour éviter une facture.")
 	}
+	if e.Tools == nil || e.MCPServers == nil { // nothing to check is not a pass
+		return unsafe(unknownFormat)
+	}
 	for _, t := range e.Tools {
 		if t != answerTool && !strings.HasPrefix(t, toolPrefix) {
 			return unsafe("Claude Code propose un outil non prévu (" + t + "). La question est arrêtée par sécurité.")
@@ -204,8 +207,11 @@ func (s *stream) assistant(e event) *halt {
 		if code != "" && b.Type == "text" {
 			s.errorText = b.Text
 		}
-		if b.Type != "tool_use" || !strings.HasPrefix(b.Name, toolPrefix) {
+		if b.Type != "tool_use" || b.Name == answerTool {
 			continue
+		}
+		if !strings.HasPrefix(b.Name, toolPrefix) {
+			return unsafe("Claude Code utilise un outil non prévu (" + b.Name + "). La question est arrêtée par sécurité.")
 		}
 		s.pending[b.ID] = pendingCall{index: len(s.calls), turn: e.Message.ID, start: s.now()}
 		call := report.ToolCall{Name: strings.TrimPrefix(b.Name, toolPrefix), Args: b.Input}
