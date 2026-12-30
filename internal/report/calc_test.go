@@ -48,6 +48,22 @@ func TestColumnTotal(t *testing.T) {
 	}
 }
 
+func TestTermsAreAddedUp(t *testing.T) {
+	table := block(t, `{"type":"table","heading":"H","columns":[{"name":"m","unit":""},{"name":"CA","unit":"CLP","total":true}],"rows":[["jan",[1000,200,30]],["fév",770]]}`)
+	if got := columnTotal(table.Rows, 1); table.Problem != "" || got == nil || *got != 2000 || *table.Rows[0][1].Number != 1230 {
+		t.Errorf("table = %+v", table)
+	}
+	chart := block(t, `{"type":"bars","heading":"H","labels":["a","b","c","d"],"series":[{"name":"s","values":[[1,2,3],4,null,[1,null]]}]}`)
+	if v := chart.Series; chart.Problem != "" || *v[0].Values[0] != 6 || *v[0].Values[1] != 4 || v[0].Values[2] != nil || v[0].Values[3] != nil {
+		t.Errorf("chart = %+v", chart)
+	}
+	for _, bad := range []string{`[]`, `[1,"2"]`, `[[1]]`, `"5"`, `[1e300]`, `{}`} {
+		if b := block(t, `{"type":"bars","heading":"H","labels":["a"],"series":[{"name":"s","values":[`+bad+`]}]}`); b.Problem == "" {
+			t.Errorf("value %s accepted", bad)
+		}
+	}
+}
+
 func TestDerive(t *testing.T) {
 	for name, c := range map[string]struct {
 		kind          string

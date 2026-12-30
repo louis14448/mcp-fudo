@@ -86,11 +86,30 @@ const (
 )
 
 type Series struct {
-	Name   string     `json:"name"`
-	Values []*float64 `json:"values"` // nil is a missing figure
+	Name   string
+	Values []*float64 // nil is a missing figure
 }
 
-// Cell is a table cell: a number, a text or nothing.
+func (s *Series) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Name   string `json:"name"`
+		Values []Cell `json:"values"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*s = Series{Name: raw.Name, Values: make([]*float64, len(raw.Values))}
+	for i, c := range raw.Values {
+		if c.Text != "" {
+			return errors.New("text in a series")
+		}
+		s.Values[i] = c.Number
+	}
+	return nil
+}
+
+// Cell is a table cell: a number, a text or nothing. The model may send a
+// list of numbers, which is added up here.
 type Cell struct {
 	Number *float64
 	Text   string
@@ -103,6 +122,17 @@ func (c *Cell) UnmarshalJSON(data []byte) error {
 	}
 	if data[0] == '"' {
 		return json.Unmarshal(data, &c.Text)
+	}
+	if data[0] == '[' {
+		var terms []*float64
+		if err := json.Unmarshal(data, &terms); err != nil {
+			return err
+		}
+		if len(terms) == 0 || len(terms) > maxTerms {
+			return errors.New("bad number of terms")
+		}
+		c.Number = sum(terms)
+		return nil
 	}
 	return json.Unmarshal(data, &c.Number)
 }

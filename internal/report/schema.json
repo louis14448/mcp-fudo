@@ -55,8 +55,8 @@
           },
           "rows": {
             "type": "array",
-            "description": "table: at most 500 rows, each with one cell per column; null when the figure is unknown",
-            "items": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "null"}]}}
+            "description": "table: at most 500 rows, each with one cell per column: a text, a number, a list of numbers that the app adds up, or null when the figure is unknown",
+            "items": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "null"}, {"type": "array", "items": {"type": "number"}}]}}
           },
           "derived": {
             "type": "array",
@@ -76,13 +76,13 @@
           "labels": {"type": "array", "items": {"type": "string"}, "description": "bars and line: at most 60 labels, short"},
           "series": {
             "type": "array",
-            "description": "bars and line: at most 6 series, each with one value per label",
+            "description": "bars and line: at most 6 series, each with one value per label: a number, a list of numbers that the app adds up, or null",
             "items": {
               "type": "object",
               "required": ["name", "values"],
               "properties": {
                 "name": {"type": "string"},
-                "values": {"type": "array", "items": {"anyOf": [{"type": "number"}, {"type": "null"}]}}
+                "values": {"type": "array", "items": {"anyOf": [{"type": "number"}, {"type": "null"}, {"type": "array", "items": {"type": "number"}}]}}
               }
             }
           }
