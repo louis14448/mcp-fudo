@@ -1,137 +1,223 @@
-"use strict";
+// The page: the question, the run in progress, the list and the open report.
+import { el, hideTip } from "./chart.js";
+import { renderReport } from "./report.js";
 
 const $ = (id) => document.getElementById(id);
-let state = { phase: "idle" };
-let received = 0; // local time of the last state, to run the clock
-let sending = false;
-let missed = false; // the live events were cut: something may have ended meanwhile
-
+const appName = document.title;
 const retryDelay = 3000;
 const expired = "Accès expiré. Appuie sur Entrée dans le terminal de mcp-fudo-web.";
+const silent = "L'application ne répond plus. Si elle est arrêtée, relance mcp-fudo-web.";
 
-const steps = {
-  stopping: "Arrêt en cours…",
-  saving: "Écriture du rapport et du PDF…",
-};
-const outcomes = {
-  complete: "Rapport prêt.",
-  partial: "Rapport partiel.",
-  failed: "Échec.",
-  stopped: "",
-};
+let state = null; // the last one received
+let received = 0; // local time of the last state, to run the clock
+let sending = false;
+let asked = false; // a run was accepted and its end was not seen yet
+let runs = 0; // runs seen since the page was loaded
+let missed = false; // the live events were cut: something may have ended meanwhile
+let atHome = false; // the start screen was asked for during a run
+let ready = null; // a finished report that waits for a click
+let failure = null; // {text, detail, kind} of the last run without a report
+let reports = [];
+let shown = null; // the name of the report on screen
+let loading = 0; // number of the last report request
+
+const busy = () => state !== null && state.phase !== "idle";
+const narrow = matchMedia("(max-width: 820px)");
+const say = (text) => { $("announce").textContent = text; };
 
 function clock(ms) {
   const s = Math.floor(ms / 1000);
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
 
+// ---- Views
+
+// The address holds the open report, so that reload and Back work.
+const address = (name) => "#rapport=" + encodeURIComponent(name);
+function openName() {
+  if (!location.hash.startsWith("#rapport=")) return "";
+  try {
+    return decodeURIComponent(location.hash.slice("#rapport=".length));
+  } catch {
+    return "";
+  }
+}
+
+function leaveReport() {
+  if (location.hash) history.pushState(null, "", location.pathname);
+}
+
 function show() {
-  const busy = state.phase !== "idle";
-  $("question").disabled = $("model").disabled = busy;
-  $("run").disabled = busy || sending;
-  $("progress").hidden = !busy;
-  $("stop").disabled = state.phase !== "running";
-  if (busy) {
-    $("step").textContent = "En cours : " + (steps[state.phase] ||
-      (state.tool ? state.tool + " " + state.args : "démarrage de Claude…"));
-    tick();
+  const name = openName();
+  const view = name ? "report" : busy() && !atHome ? "progress" : "home";
+  for (const id of ["home", "progress", "report"]) $(id).hidden = id !== view;
+  if (view !== "report") {
+    shown = null;
+    loading++;
+    hideTip();
+    $("report").replaceChildren();
+    document.title = appName;
   }
+  if (ready && ready.html === name) ready = null;
+
+  $("question").disabled = $("model").disabled = busy();
+  $("run").disabled = busy() || sending;
+  for (const b of $("examples").querySelectorAll("button")) b.disabled = busy();
+  $("stop").disabled = !busy() || state.phase !== "running";
+  $("message").hidden = !failure;
+  if (failure) {
+    $("message").className = failure.kind;
+    $("message-text").textContent = failure.text;
+    $("message-detail").textContent = failure.detail;
+  }
+  if (busy()) showSteps();
+  showNotice(view);
+  markCurrent();
+  tick();
+  if (view === "report" && name !== shown) loadReport(name);
 }
 
-function tick() {
-  if (state.phase === "idle") return;
-  const elapsed = state.elapsed_ms + (performance.now() - received);
-  $("counters").textContent = state.calls + "/" + state.max_calls + " appels · " + clock(elapsed);
+function showNotice(view) {
+  let text = "";
+  let button = "";
+  if (busy() && view !== "progress") {
+    [text, button] = ["Question en cours", "Voir les étapes"];
+  } else if (ready) {
+    [text, button] = ["Rapport prêt : " + ready.title, "Ouvrir"];
+  } else if (failure && view === "report") {
+    [text, button] = [failure.text, "Fermer"];
+  }
+  $("notice").hidden = !text;
+  $("notice-text").textContent = text;
+  $("notice-open").textContent = button;
 }
 
-function link(href, text) {
-  const a = document.createElement("a");
-  a.href = href;
-  a.target = "_blank";
-  a.rel = "noopener";
-  a.textContent = text;
-  return a;
-}
-
-function fileLinks(report) {
-  const links = [link("/reports/" + encodeURIComponent(report.html), "HTML")];
-  if (report.pdf) {
-    links.push(link("/reports/" + encodeURIComponent(report.pdf), "PDF"));
+$("notice-open").addEventListener("click", () => {
+  if (busy()) {
+    atHome = false;
+    leaveReport();
+  } else if (ready) {
+    focusNext = true;
+    location.hash = address(ready.html);
+    return;
   } else {
-    const span = document.createElement("span");
-    span.className = "nopdf";
-    span.textContent = "PDF non créé";
-    span.title = report.pdf_error;
-    links.push(span);
+    failure = null;
   }
-  return links;
-}
+  show();
+  toTop();
+});
 
-function showOutcome(kind, message, detail) {
-  document.querySelectorAll("#outcome .files").forEach((old) => old.remove());
-  $("outcome").className = kind;
-  $("message").textContent = message;
-  $("detail").textContent = detail;
-  $("outcome").hidden = false;
-}
+$("brand").addEventListener("click", (event) => {
+  event.preventDefault();
+  atHome = true;
+  leaveReport();
+  show();
+  if (!busy()) $("question").focus();
+});
 
-function finished() {
-  const detail = ["Durée " + clock(state.elapsed_ms)];
-  if (state.cost_usd !== null) {
-    const cost = state.cost_usd < 0.01 ? "moins de 0,01" :
-      state.cost_usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    detail.push("coût estimé : " + cost + " USD (équivalent au tarif API, pas une facture)");
-  }
-  showOutcome(state.outcome, [outcomes[state.outcome], state.message].filter(Boolean).join(" "), detail.join(" · "));
-  if (!state.report) return;
-  const line = document.createElement("p");
-  line.append("Ouvrir « " + state.report.title + " » : ");
-  fileLinks(state.report).forEach((l, i) => line.append(i ? " · " : "", l));
-  $("detail").before(line);
-  line.className = "files";
-  if (!state.report.pdf) {
-    $("detail").textContent += " · PDF non créé : " + state.report.pdf_error +
-      ". Ouvre le HTML et imprime-le depuis Firefox (Ctrl+P, « Enregistrer au format PDF »).";
+addEventListener("hashchange", show);
+addEventListener("popstate", show);
+
+// toTop shows the start of the right pane, which is under the left one on a
+// narrow window.
+function toTop() {
+  if (narrow.matches) {
+    document.querySelector("main").scrollIntoView();
+  } else {
+    scrollTo(0, 0);
   }
 }
 
-async function loadReports() {
-  const answer = await fetch("/api/reports");
-  if (!answer.ok) return;
-  const reports = await answer.json();
-  $("empty").hidden = reports.length > 0;
-  $("reports").replaceChildren(...reports.map((r) => {
-    const li = document.createElement("li");
-    const date = document.createElement("span");
-    date.className = "date";
-    date.textContent = new Date(r.created_at).toLocaleString("fr-FR",
-      { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
-    const title = document.createElement("span");
-    title.className = "title";
-    title.textContent = r.title + (r.status === "partial" ? " (partiel)" : "");
-    li.append(date, title, ...fileLinks(r));
-    return li;
+// ---- Run in progress
+
+const activities = {
+  stopping: "Arrêt en cours",
+  saving: "Écriture du rapport et du PDF",
+};
+
+function showSteps() {
+  const steps = [...state.steps];
+  if (activities[state.phase]) steps.push({ title: activities[state.phase], detail: "" });
+  if (!steps.length) steps.push({ title: "Démarrage de Claude", detail: "" });
+  $("steps").replaceChildren(...steps.map((s) => {
+    const what = el("span", "what", s.title);
+    if (s.detail) what.append(el("small", "", s.detail));
+    const item = el("li");
+    item.append(what);
+    if (s.at_ms !== undefined) item.append(el("span", "at", clock(s.at_ms)));
+    return item;
   }));
 }
 
+function tick() {
+  const time = busy() ? clock(state.elapsed_ms + (performance.now() - received)) : "";
+  $("notice-clock").textContent = time;
+  if (busy()) {
+    $("counters").textContent = state.calls + (state.calls > 1 ? " appels" : " appel") + " sur " + state.max_calls + " au plus, " + time;
+  }
+}
+setInterval(tick, 1000);
+
+function runInfo() {
+  const parts = ["Durée " + clock(state.elapsed_ms)];
+  if (state.cost_usd !== null) {
+    const cost = state.cost_usd < 0.01 ? "moins de 0,01" :
+      state.cost_usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    parts.push("coût estimé : " + cost + " USD (équivalent au tarif API, pas une facture)");
+  }
+  return parts.join(", ");
+}
+
+const failed = (text, detail = "") => ({ text, detail, kind: "failed" });
+
+// ended handles the end of a run that this page followed.
+function ended() {
+  asked = false;
+  if (state.report) {
+    say("Rapport prêt : " + state.report.title);
+    if (openName()) {
+      ready = state.report;
+    } else {
+      location.hash = address(state.report.html); // show follows
+    }
+  } else if (state.outcome) {
+    noReport();
+    say(failure.text);
+  } else {
+    failure = failed("La question a été interrompue par l'arrêt de l'application.");
+    say(failure.text);
+  }
+  atHome = false;
+}
+
+function noReport() {
+  const text = (state.outcome === "failed" ? "Échec. " : "") + state.message;
+  failure = { text, detail: runInfo(), kind: state.outcome };
+}
+
 function receive(next) {
-  const first = received === 0;
-  const wasBusy = state.phase !== "idle";
+  const first = state === null;
+  const wasBusy = busy();
   state = next;
   received = performance.now();
-  const busy = state.phase !== "idle";
-  if (state.question && (first || busy)) {
+  if (state.question && (busy() || first)) {
     $("question").value = state.question; // kept after a reload
     $("model").value = state.model;
   }
-  if (busy) {
-    $("outcome").hidden = true;
-  } else if (state.outcome && (first || wasBusy || missed)) {
-    finished();
+  if (busy()) {
+    if (!wasBusy) {
+      runs++;
+      failure = ready = null;
+      if (asked) atHome = false;
+    }
+  } else if (wasBusy || asked) {
+    ended();
+  } else if (first && state.outcome && !state.report) {
+    noReport();
   }
-  show();
-  if (first || missed || (wasBusy && !busy)) loadReports();
+  if (first || missed || (wasBusy && !busy())) loadReports();
   missed = false;
+  show();
 }
 
 async function post(path, body) {
@@ -151,13 +237,25 @@ async function post(path, body) {
 
 $("form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (sending || state.phase !== "idle") return;
+  if (sending || busy()) return;
   sending = true;
+  failure = ready = null;
+  const before = runs;
   show();
   const error = await post("/api/run", { question: $("question").value, model: $("model").value });
   sending = false;
+  if (error) {
+    failure = failed(error);
+    say(error);
+  } else {
+    asked = runs === before; // else the live events were faster
+    if (asked || busy()) {
+      atHome = false;
+      leaveReport();
+      toTop();
+    }
+  }
   show();
-  if (error) showOutcome("failed", error, "");
 });
 
 $("question").addEventListener("keydown", (event) => {
@@ -170,8 +268,132 @@ $("question").addEventListener("keydown", (event) => {
 $("stop").addEventListener("click", async () => {
   $("stop").disabled = true;
   const error = await post("/api/stop");
-  if (error) showOutcome("failed", error, "");
+  if (error) {
+    $("offline").textContent = error;
+    $("offline").hidden = false;
+    $("stop").disabled = false;
+  }
 });
+
+$("examples").addEventListener("click", (event) => {
+  const example = event.target.closest("button");
+  if (!example) return;
+  $("question").value = example.textContent;
+  $("question").focus();
+});
+
+// ---- Reports
+
+async function loadReports() {
+  try {
+    const answer = await fetch("/api/reports");
+    if (!answer.ok) return;
+    reports = await answer.json();
+    listReports();
+  } catch {
+    // The live events tell that the app is gone.
+  }
+}
+
+const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("œ", "oe").replaceAll("æ", "ae");
+
+function listReports() {
+  const wanted = plain($("search").value.trim());
+  const items = [];
+  let month = "";
+  for (const r of reports) {
+    if (!plain(r.title + "\n" + r.question).includes(wanted)) continue;
+    const date = new Date(r.created_at);
+    const name = date.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+    if (name !== month) {
+      month = name;
+      items.push(el("li", "month", name[0].toUpperCase() + name.slice(1)));
+    }
+    const a = el("a", "", r.title);
+    a.href = address(r.html);
+    const info = el("small", "", date.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" }) + " à " +
+      date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }));
+    if (r.status === "partial") info.append(el("em", "", "partiel"));
+    a.append(info);
+    const item = el("li");
+    item.append(a);
+    items.push(item);
+  }
+  $("reports").replaceChildren(...items);
+  $("reports").hidden = items.length === 0;
+  $("empty").hidden = items.length > 0;
+  $("empty").textContent = reports.length ? "Aucun rapport ne contient ce texte." : "Aucun rapport pour l'instant.";
+  markCurrent();
+}
+$("search").addEventListener("input", listReports);
+
+function markCurrent() {
+  const current = openName() ? address(openName()) : "";
+  for (const a of $("reports").querySelectorAll("a")) {
+    if (a.getAttribute("href") === current) {
+      a.setAttribute("aria-current", "true");
+    } else {
+      a.removeAttribute("aria-current");
+    }
+  }
+}
+
+let focusNext = false; // the reader opened the report: the keyboard follows
+$("reports").addEventListener("click", (event) => {
+  if (event.target.closest("a")) focusNext = true;
+});
+
+async function loadReport(name) {
+  const request = ++loading;
+  const focus = focusNext;
+  focusNext = false;
+  shown = name;
+  hideTip();
+  let nodes;
+  let title = appName;
+  try {
+    const answer = await fetch("/api/reports/" + encodeURIComponent(name));
+    if (request !== loading) return;
+    if (answer.status === 403) shown = null;
+    const body = answer.status === 403 ? { error: expired } : await answer.json();
+    if (request !== loading) return;
+    if (answer.ok) {
+      const info = state?.report?.html === name ? runInfo() : "";
+      nodes = renderReport(body.entry, body.report, info, say);
+      title = body.report.title + " - " + appName;
+    } else {
+      nodes = problem(body.error, answer.status === 500 ? name : "");
+      if (answer.status === 404) loadReports();
+    }
+  } catch {
+    if (request !== loading) return;
+    nodes = problem(silent, "");
+    shown = null; // asked again once the app answers
+  }
+  document.title = title;
+  $("report").replaceChildren(...nodes);
+  $("report").classList.remove("opening");
+  void $("report").offsetWidth; // so that the animation starts again
+  $("report").classList.add("opening");
+  toTop();
+  if (focus) $("report").querySelector("h1")?.focus({ preventScroll: true });
+}
+
+function problem(text, file) {
+  const title = el("h1", "", "Rapport indisponible");
+  title.tabIndex = -1;
+  const banner = el("p", "banner failed", text);
+  if (file) {
+    const a = el("a", "", "Fichier HTML");
+    a.href = "/reports/" + encodeURIComponent(file);
+    a.target = "_blank";
+    a.rel = "noopener";
+    banner.append(" ", a);
+  }
+  return [title, banner];
+}
+
+// ---- Live events
 
 // offlineReason tells why the live events stopped: an EventSource does not say.
 async function offlineReason() {
@@ -179,7 +401,7 @@ async function offlineReason() {
     const answer = await fetch("/api/reports");
     return answer.status === 403 ? expired : "Connexion interrompue, nouvel essai en cours…";
   } catch {
-    return "L'application ne répond plus. Si elle est arrêtée, relance mcp-fudo-web.";
+    return silent;
   }
 }
 
@@ -197,6 +419,6 @@ function connect() {
     setTimeout(connect, retryDelay);
   };
 }
-connect();
 
-setInterval(tick, 1000);
+show();
+connect();

@@ -514,6 +514,30 @@ func TestRun_Steps(t *testing.T) {
 	}
 }
 
+// The policy of the page refuses inline code; this refuses what would turn a
+// text of the model into HTML.
+func TestScripts_NoHTMLInsertion(t *testing.T) {
+	a := newTestApp(t).open(t)
+	for _, name := range []string{"app.js", "report.js", "chart.js"} {
+		res, err := a.client.Get(a.url + "/static/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		// A browser refuses a module of another type.
+		if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript") {
+			t.Errorf("%s = %d %s", name, res.StatusCode, res.Header.Get("Content-Type"))
+		}
+		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
+			"DOMParser", "createContextualFragment", "srcdoc", "setHTML", "https://"} {
+			if strings.Contains(string(data), bad) {
+				t.Errorf("%s contains %q", name, bad)
+			}
+		}
+	}
+}
+
 func TestIndex(t *testing.T) {
 	a := newTestApp(t).open(t)
 	code, body := a.do(t, "GET", "/", "", nil)
