@@ -67,6 +67,9 @@ const longTable = 20
 // longKPIs is the same for key figures: two rows on paper.
 const longKPIs = 6
 
+// maxCallRows is far above a real run: it stops a damaged trace.
+const maxCallRows = 500
+
 // WriteHTML writes the standalone page of a run. content is nil when the run
 // ended without an answer: the page then lists the calls and no figure.
 func WriteHTML(w io.Writer, t Trace, content *Content) error {
@@ -125,6 +128,10 @@ func callsSection(calls []ToolCall) section {
 		return s
 	}
 	s.Paragraphs = []string{"Le rapport n'a pas pu être rédigé. Il ne contient aucun chiffre."}
+	if left := len(calls) - maxCallRows; left > 0 {
+		calls = calls[:maxCallRows]
+		s.Paragraphs = append(s.Paragraphs, fmt.Sprintf("Les %d derniers appels ne sont pas affichés.", left))
+	}
 	table := &tableView{Head: []cellView{{Text: "Outil"}, {Text: "Paramètres"}, {Text: "Résultat"}}}
 	for _, c := range calls {
 		outcome := "reçu"

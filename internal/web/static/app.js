@@ -19,6 +19,7 @@ let ready = null; // a finished report that waits for a click
 let failure = null; // {text, detail, kind} of the last run without a report
 let reports = [];
 let shown = null; // the name of the report on screen
+let infoMissing = false; // the report on screen came before the first state
 let loading = 0; // number of the last report request
 
 const busy = () => state !== null && state.phase !== "idle";
@@ -39,7 +40,7 @@ function openName() {
   try {
     return decodeURIComponent(location.hash.slice("#rapport=".length));
   } catch {
-    return "";
+    return "?"; // unreadable: the server answers that it does not exist
   }
 }
 
@@ -96,15 +97,15 @@ $("notice-open").addEventListener("click", () => {
   if (busy()) {
     atHome = false;
     leaveReport();
+    show();
+    toTop();
   } else if (ready) {
     focusNext = true;
-    location.hash = address(ready.html);
-    return;
+    location.hash = address(ready.html); // show follows
   } else {
     failure = null;
+    show();
   }
-  show();
-  toTop();
 });
 
 $("brand").addEventListener("click", (event) => {
@@ -215,8 +216,14 @@ function receive(next) {
   } else if (first && state.outcome && !state.report) {
     noReport();
   }
+  // A page loaded during a run shows its steps, not the report of the address.
+  if (first && busy() && location.hash) history.replaceState(null, "", location.pathname);
   if (first || missed || (wasBusy && !busy())) loadReports();
   missed = false;
+  if (infoMissing && shown) {
+    infoMissing = false;
+    if (state.report?.html === shown) $("report").querySelector("header")?.prepend(el("p", "run-info", runInfo()));
+  }
   show();
 }
 
@@ -319,7 +326,11 @@ function listReports() {
     item.append(a);
     items.push(item);
   }
+  const focused = $("reports").contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
   $("reports").replaceChildren(...items);
+  if (focused) {
+    [...$("reports").querySelectorAll("a")].find((a) => a.getAttribute("href") === focused)?.focus({ preventScroll: true });
+  }
   $("reports").hidden = items.length === 0;
   $("empty").hidden = items.length > 0;
   $("empty").textContent = reports.length ? "Aucun rapport ne contient ce texte." : "Aucun rapport pour l'instant.";
@@ -340,7 +351,9 @@ function markCurrent() {
 
 let focusNext = false; // the reader opened the report: the keyboard follows
 $("reports").addEventListener("click", (event) => {
-  if (event.target.closest("a")) focusNext = true;
+  const a = event.target.closest("a");
+  const newTab = event.ctrlKey || event.metaKey || event.shiftKey;
+  if (a && !newTab && a.getAttribute("href") !== address(openName())) focusNext = true;
 });
 
 async function loadReport(name) {
@@ -355,11 +368,14 @@ async function loadReport(name) {
     const answer = await fetch("/api/reports/" + encodeURIComponent(name));
     if (request !== loading) return;
     if (answer.status === 403) shown = null;
-    const body = answer.status === 403 ? { error: expired } : await answer.json();
+    // A name such as ".." leads to another address, which answers without JSON.
+    const body = answer.status === 403 ? { error: expired } :
+      answer.headers.get("Content-Type")?.startsWith("application/json") ? await answer.json() : { error: "Ce rapport n'existe pas ou plus." };
     if (request !== loading) return;
     if (answer.ok) {
       const info = state?.report?.html === name ? runInfo() : "";
       nodes = renderReport(body.entry, body.report, info, say);
+      infoMissing = state === null;
       title = body.report.title + " - " + appName;
     } else {
       nodes = problem(body.error, answer.status === 500 ? name : "");

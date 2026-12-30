@@ -132,12 +132,32 @@ func TestStore_Read(t *testing.T) {
 		t.Errorf("report without an answer = %+v, %v", view, err)
 	}
 
-	for _, content := range []string{`"text"`, `{"title":1}`} {
+	// Without content, a complete report is damaged: its file holds figures.
+	tr.Status, tr.PartialReason = StatusComplete, ""
+	for _, content := range []string{`"text"`, `{"title":1}`, `null`} {
 		tr.Content = json.RawMessage(content)
 		damaged := save(t, s, tr)
 		if entry, _, err := s.Read(damaged.HTML); !errors.Is(err, ErrUnreadable) || entry.HTML != damaged.HTML {
 			t.Errorf("content %s: %+v, %v, want ErrUnreadable", content, entry, err)
 		}
+	}
+}
+
+func TestStore_ReadLimitsTheCalls(t *testing.T) {
+	s := NewStore(t.TempDir(), fakeChrome)
+	tr := testTrace()
+	tr.Status, tr.ToolCalls = StatusPartial, make([]ToolCall, maxCallRows+3)
+	e, err := s.Save(context.Background(), tr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, view, err := s.Read(e.HTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := view.Sections[0]
+	if len(calls.Table.Rows) != maxCallRows || !strings.Contains(strings.Join(calls.Paragraphs, " "), "Les 3 derniers appels ne sont pas affichés.") {
+		t.Errorf("%d rows, %q", len(calls.Table.Rows), calls.Paragraphs)
 	}
 }
 

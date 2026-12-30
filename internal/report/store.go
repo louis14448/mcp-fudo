@@ -229,8 +229,11 @@ func (s *Store) Read(name string) (Entry, View, error) {
 	if err != nil {
 		return e, View{}, fmt.Errorf("%w: %w", ErrUnreadable, err)
 	}
-	if len(t.Content) == 0 || string(t.Content) == "null" { // the run ended without an answer
-		return e, NewView(t, nil), nil
+	if len(t.Content) == 0 || string(t.Content) == "null" {
+		if t.Status != StatusPartial {
+			return e, View{}, fmt.Errorf("%w: no content in a complete report", ErrUnreadable)
+		}
+		return e, NewView(t, nil), nil // the run ended without an answer
 	}
 	content, err := ParseContent(t.Content)
 	if err != nil {

@@ -39,7 +39,10 @@ const tip = el("div", "tip");
 tip.hidden = true;
 document.body.append(tip);
 export function hideTip() { tip.hidden = true; }
-addEventListener("scroll", hideTip, { capture: true, passive: true });
+// A scroll moves the chart away from its tooltip, except when an arrow key
+// brought the next value into view.
+let keepUntil = 0;
+addEventListener("scroll", () => { if (performance.now() > keepUntil) hideTip(); }, { capture: true, passive: true });
 
 function showTip(plot, i, x, y) {
   tip.replaceChildren(el("p", "", plot.labels[i]), ...plot.series.map((s, k) => {
@@ -51,7 +54,7 @@ function showTip(plot, i, x, y) {
   const left = Math.max(8, Math.min(x + 14, innerWidth - tip.offsetWidth - 8));
   const above = y - tip.offsetHeight - 14;
   tip.style.left = left + "px";
-  tip.style.top = (above < 8 ? y + 18 : above) + "px";
+  tip.style.top = Math.max(8, Math.min(above < 8 ? y + 18 : above, innerHeight - tip.offsetHeight - 8)) + "px";
 }
 
 // chart returns the drawing of plot. say tells a text to screen readers.
@@ -93,7 +96,12 @@ export function chart(plot, heading, say) {
     event.preventDefault();
     select(Math.max(0, Math.min(plot.labels.length - 1, current + move)));
     const [x, y] = drawing.point(current);
-    const corner = drawing.svg.getBoundingClientRect();
+    let corner = drawing.svg.getBoundingClientRect();
+    if (corner.top + y < 60 || corner.top + y > innerHeight - 60) {
+      keepUntil = performance.now() + 200;
+      scrollBy(0, corner.top + y - innerHeight / 2);
+      corner = drawing.svg.getBoundingClientRect();
+    }
     showTip(plot, current, corner.left + x, corner.top + y);
     say(plot.labels[current] + " : " + plot.series.map((s) => (plot.series.length > 1 ? s.name + " " : "") + s.texts[current]).join(", "));
   });
