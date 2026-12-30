@@ -21,8 +21,14 @@ type ToolCall struct {
 	Args       map[string]any `json:"arguments"`
 	DurationMS int64          `json:"duration_ms"`
 	Error      bool           `json:"error"`
+	ErrorText  string         `json:"error_text,omitempty"` // such as "fudo: HTTP 403"
 	// Interrupted is an error too: the run ended before the result came.
 	Interrupted bool `json:"interrupted,omitempty"`
+}
+
+// Fail records why the call failed.
+func (c *ToolCall) Fail(text string) {
+	c.Error, c.ErrorText = true, cut(strings.TrimSpace(text), maxShort)
 }
 
 // ArgsText writes the arguments on one line, in a stable order.

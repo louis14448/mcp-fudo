@@ -219,6 +219,9 @@ func TestRun_RecordsCalls(t *testing.T) {
 	if len(r.Calls) != 2 || !r.Calls[0].Error || r.Calls[1].Error || r.Calls[0].Name != "get_sales" || r.Calls[0].Args["t1"] != "2026-01-01" {
 		t.Errorf("calls = %+v", r.Calls)
 	}
+	if r.Calls[0].ErrorText != "bad argument" || r.Calls[1].ErrorText != "" {
+		t.Errorf("error texts = %q, %q", r.Calls[0].ErrorText, r.Calls[1].ErrorText)
+	}
 	if len(r.calls) != 2 || r.calls[1].Number != 2 || r.calls[1].Args != "t1=2026-01-01" {
 		t.Errorf("progress = %+v", r.calls)
 	}
