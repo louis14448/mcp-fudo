@@ -1,0 +1,94 @@
+{
+  "type": "object",
+  "required": ["title", "period", "summary", "complete", "blocks", "notes"],
+  "properties": {
+    "title": {"type": "string", "description": "Short French title of the report"},
+    "period": {"type": "string", "description": "Exact period covered, in French, for example: du 1er au 30 novembre 2026"},
+    "summary": {"type": "string", "description": "Answer to the question in one to three French sentences. Plain text."},
+    "complete": {"type": "boolean", "description": "false when data needed for the answer is missing"},
+    "blocks": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "required": ["type"],
+        "description": "One block. Fill only the fields of its type.",
+        "properties": {
+          "type": {"type": "string", "enum": ["text", "kpi", "table", "bars", "line"]},
+          "heading": {"type": "string", "description": "Required for table, bars and line; optional for text and kpi"},
+          "paragraphs": {"type": "array", "items": {"type": "string"}, "description": "text: paragraphs, plain text, no Markdown"},
+          "bullets": {"type": "array", "items": {"type": "string"}, "description": "text: optional bullet list"},
+          "items": {
+            "type": "array",
+            "description": "kpi: one or more key figures (at most 12)",
+            "items": {
+              "type": "object",
+              "required": ["label", "values", "unit"],
+              "properties": {
+                "label": {"type": "string"},
+                "values": {"type": "array", "items": {"type": "number"}, "description": "One value, or several values that the app adds up"},
+                "unit": {"type": "string", "description": "CLP, %, or a French noun; empty for none"},
+                "reference": {
+                  "type": "object",
+                  "required": ["label", "values"],
+                  "description": "The app computes the change in % against it",
+                  "properties": {
+                    "label": {"type": "string"},
+                    "values": {"type": "array", "items": {"type": "number"}}
+                  }
+                }
+              }
+            }
+          },
+          "columns": {
+            "type": "array",
+            "description": "table: at most 12 columns",
+            "items": {
+              "type": "object",
+              "required": ["name", "unit"],
+              "properties": {
+                "name": {"type": "string"},
+                "unit": {"type": "string", "description": "CLP, %, a French noun, or empty for a text column"},
+                "total": {"type": "boolean", "description": "true to have the app add up this column in a total row. Never for an average, a price or a percentage"}
+              }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "description": "table: at most 500 rows, each with one cell per column; null when the figure is unknown",
+            "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}
+          },
+          "derived": {
+            "type": "array",
+            "description": "table: extra columns that the app computes",
+            "items": {
+              "type": "object",
+              "required": ["name", "kind", "column"],
+              "properties": {
+                "name": {"type": "string"},
+                "kind": {"type": "string", "enum": ["share", "difference", "change_pct"], "description": "share: column as % of its total. difference: column minus reference. change_pct: change in % from reference to column"},
+                "column": {"type": "integer", "description": "Index of the column, from 0"},
+                "reference": {"type": "integer", "description": "Index of the reference column, from 0; for difference and change_pct"}
+              }
+            }
+          },
+          "unit": {"type": "string", "description": "bars and line: unit of every value"},
+          "labels": {"type": "array", "items": {"type": "string"}, "description": "bars and line: at most 60 labels, short"},
+          "series": {
+            "type": "array",
+            "description": "bars and line: at most 6 series, each with one value per label",
+            "items": {
+              "type": "object",
+              "required": ["name", "values"],
+              "properties": {
+                "name": {"type": "string"},
+                "values": {"type": "array", "items": {"type": ["number", "null"]}}
+              }
+            }
+          }
+        }
+      }
+    },
+    "notes": {"type": "array", "items": {"type": "string"}, "description": "Method and gaps in the data, in French"}
+  }
+}
