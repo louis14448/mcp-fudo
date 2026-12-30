@@ -12,7 +12,7 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 	return []Definition{
 		{
 			Name:        "get_expenses",
-			Description: "Dépenses détaillées avec fournisseur, catégorie et paiements. Toutes les pages sont récupérées automatiquement.",
+			Description: "Dépenses détaillées avec fournisseur, catégorie et paiements. Toutes les pages sont récupérées automatiquement. Période = date de saisie dans FUDO, pas date de la dépense (champ date).",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
@@ -23,7 +23,7 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 		},
 		{
 			Name:        "get_expenses_summary",
-			Description: "Résumé agrégé des dépenses par catégorie et fournisseur. OK sur longues périodes.",
+			Description: "Résumé agrégé des dépenses sur une période : nombre, total, total impayé. Période = date de saisie dans FUDO. OK sur longues périodes.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
