@@ -196,9 +196,13 @@ function noReport() {
   failure = { text, detail: runInfo(), kind: state.outcome };
 }
 
+// lastRun tells one ended run from another.
+const lastRun = (s) => [s.outcome, s.question, s.elapsed_ms, s.report?.html].join("\n");
+
 function receive(next) {
   const first = state === null;
   const wasBusy = busy();
+  const before = first ? "" : lastRun(state);
   state = next;
   received = performance.now();
   if (state.question && (busy() || first)) {
@@ -211,7 +215,7 @@ function receive(next) {
       failure = ready = null;
       if (asked) atHome = false;
     }
-  } else if (wasBusy || asked) {
+  } else if (wasBusy || asked || (missed && !first && state.outcome && lastRun(state) !== before)) {
     ended();
   } else if (first && state.outcome && !state.report) {
     noReport();
