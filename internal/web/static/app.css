@@ -1,0 +1,33 @@
+:root { color-scheme: light dark; --page: #f9f9f9; --card: #fff; --ink: #191919; --soft: #666; --line: #d6d6d6; --accent: #1b64be; --on-accent: #fff; --bad: #b32d2e; --warn: #f2a600; }
+@media (prefers-color-scheme: dark) { :root { --page: #0b0b0b; --card: #191919; --ink: #efefef; --soft: #9c9c9c; --line: #474747; --accent: #84b9f3; --on-accent: #0b0b0b; --bad: #eb8a8b; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, "Noto Sans", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { margin: 0 0 20px; font-size: 24px; }
+h2 { margin: 36px 0 8px; font-size: 18px; }
+p { margin: 0; }
+form, section { padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+section { margin-top: 16px; }
+textarea { display: block; width: 100%; margin: 4px 0 12px; padding: 10px; resize: vertical; }
+textarea, select, button { border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: inherit; font: inherit; }
+select, button { min-height: 40px; padding: 6px 14px; }
+button { cursor: pointer; }
+button:disabled, textarea:disabled, select:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.actions { display: flex; align-items: center; gap: 10px; }
+#run { margin-left: auto; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+#progress { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+#step { overflow-wrap: anywhere; }
+#counters, #detail, #empty, .date { color: var(--soft); font-size: 14px; font-variant-numeric: tabular-nums; }
+#outcome { border-left-width: 4px; }
+#outcome.failed { border-left-color: var(--bad); }
+#outcome.partial { border-left-color: var(--warn); }
+#outcome.complete { border-left-color: var(--accent); }
+#reports { margin: 0; padding: 0; list-style: none; }
+#reports li { display: flex; align-items: baseline; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+#reports .title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.date { white-space: nowrap; }
+.nopdf { color: var(--soft); font-size: 14px; }
+a { color: var(--accent); }
+@media (max-width: 520px) { #reports li { flex-wrap: wrap; } #reports .title { flex-basis: 100%; } }

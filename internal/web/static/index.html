@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FUDO Rapports</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<main>
+<h1>FUDO Rapports</h1>
+
+<form id="form">
+  <label for="question">Question</label>
+  <textarea id="question" rows="3" maxlength="{{.MaxQuestion}}" required autofocus
+    placeholder="Exemple : ventes de tacos XL par mois en 2026"></textarea>
+  <div class="actions">
+    <label for="model">Modèle</label>
+    <select id="model">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    <button id="run" type="submit">Lancer</button>
+  </div>
+</form>
+
+<section id="progress" hidden>
+  <div>
+    <p id="step"></p>
+    <p id="counters"></p>
+  </div>
+  <button id="stop" type="button">Arrêter</button>
+</section>
+
+<section id="outcome" role="status" hidden>
+  <p id="message"></p>
+  <p id="detail"></p>
+</section>
+
+<h2>Rapports</h2>
+<ul id="reports"></ul>
+<p id="empty" hidden>Aucun rapport pour l'instant.</p>
+</main>
+</body>
+</html>
