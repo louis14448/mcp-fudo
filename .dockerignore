@@ -1,0 +1,7 @@
+# Allowlist: only the Go sources of the server enter the build context, so
+# config.yml, *.token, .claude/ and bin/ never can.
+*
+!go.mod
+!go.sum
+!cmd/server/**/*.go
+!internal/**/*.go
