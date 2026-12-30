@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log/slog"
 	"os"
 	"time"
@@ -15,12 +16,21 @@ import (
 )
 
 func main() {
-	cfg, err := config.Load("config.yml")
+	configPath := flag.String("config", "config.yml", "path of the configuration file")
+	flag.Parse()
+
+	cfg, err := config.Load(*configPath)
 	if err != nil {
 		slog.Error("load config", "error", err)
 		os.Exit(1)
 	}
 	setupLogger(cfg.LogLevel)
+
+	limits, err := tools.LimitsFromEnv(os.Getenv)
+	if err != nil {
+		slog.Error("read limits", "error", err)
+		os.Exit(1)
+	}
 
 	client := fudo.New(
 		cfg.Fudo.BaseURL,
@@ -30,11 +40,20 @@ func main() {
 		fudo.WithRetry(cfg.HTTP.MaxRetries, time.Duration(cfg.HTTP.RetryBudgetSeconds)*time.Second),
 	)
 
-	s := server.NewMCPServer("mcp-fudo", "1.0.0", server.WithToolCapabilities(false))
-
 	defs := tools.All(client)
-	for _, def := range defs {
-		def := def
+	s := newServer(defs, limits)
+
+	slog.Info("starting MCP server", "transport", "stdio", "tools", len(defs))
+	if err := server.ServeStdio(s); err != nil {
+		slog.Error("server error", "error", err)
+		os.Exit(1)
+	}
+}
+
+// newServer registers the tools, under the optional limits.
+func newServer(defs []tools.Definition, limits tools.Limits) *server.MCPServer {
+	s := server.NewMCPServer("mcp-fudo", "1.0.0", server.WithToolCapabilities(false))
+	for _, def := range tools.Limit(defs, limits) {
 		opts := []mcp.ToolOption{mcp.WithDescription(def.Description)}
 		for _, p := range def.Params {
 			if p.Required {
@@ -44,6 +63,12 @@ func main() {
 			}
 		}
 		tool := mcp.NewTool(def.Name, opts...)
+		if limits.MaxResultChars > 0 {
+			// Claude Code replaces a result above about 50,000 characters by a
+			// short preview and saves the whole result to disk, unless the tool
+			// declares a higher limit.
+			tool.Meta = mcp.NewMetaFromMap(map[string]any{"anthropic/maxResultSizeChars": limits.MaxResultChars})
+		}
 		s.AddTool(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			args, _ := req.Params.Arguments.(map[string]any)
 			if args == nil {
@@ -56,12 +81,7 @@ func main() {
 			return mcp.NewToolResultText(result), nil
 		})
 	}
-
-	slog.Info("starting MCP server", "transport", "stdio", "tools", len(defs))
-	if err := server.ServeStdio(s); err != nil {
-		slog.Error("server error", "error", err)
-		os.Exit(1)
-	}
+	return s
 }
 
 func setupLogger(level string) {
