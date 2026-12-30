@@ -101,14 +101,14 @@ The MCP server is also published as an image, `ghcr.io/louis14448/mcp-fudo` (lin
 ```bash
 docker pull ghcr.io/louis14448/mcp-fudo:latest
 
-claude mcp add fudo -- docker run --rm -i \
+claude mcp add fudo -- docker run --rm -i --read-only --cap-drop ALL \
   --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=/path/to/config.yml,dst=/config.yml,readonly" \
   ghcr.io/louis14448/mcp-fudo:latest
 ```
 
 - `-i` is required: the server speaks MCP over stdin/stdout.
-- `--user` lets the container read a `config.yml` in mode `600`, as it should be. The image runs by default as an unprivileged user (uid 65532), which cannot read your file: the server then stops with `permission denied`. With rootless Podman, use `--userns=keep-id` as well.
+- Keep the file private with `chmod 600 config.yml`; `--user` then lets the container read it. The image runs by default as an unprivileged user (uid 65532), which cannot read your file: the server then stops with `permission denied`. With rootless Podman, add `--userns=keep-id`; with rootless Docker, use `--user 0:0` instead (root in the container is then your own user).
 - If SELinux blocks the mounted file, add `--security-opt label=disable`.
 
 ### CLI agent (OpenRouter)

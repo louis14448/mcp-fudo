@@ -1,4 +1,4 @@
-# One grouped pull request per ecosystem and per week, at most three in all.
+# Version updates: one grouped pull request per ecosystem and per week, at most three in all.
 version: 2
 updates:
   - package-ecosystem: gomod

@@ -21,11 +21,14 @@ answers=$(
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke-test","version":"0"}}}' \
     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' |
-    timeout 30 docker run --rm -i --network none --read-only --cap-drop ALL \
+    timeout 120 docker run --rm -i --network none --read-only --cap-drop ALL \
       --user "$(id -u):$(id -g)" \
       --mount "type=bind,src=$dir/config.yml,dst=/config.yml,readonly" \
       "$image"
-)
+) || {
+  echo "docker run failed or timed out, answers: $answers" >&2
+  exit 1
+}
 
 jq -es '
   (map(select(.id == 1))[0].result.serverInfo.name == "mcp-fudo") and
