@@ -5,6 +5,8 @@ import (
 	"html"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -76,6 +78,30 @@ func TestView_SameFiguresAsTheFile(t *testing.T) {
 	check("", decoded(t, NewView(testTrace(), c)))
 	if seen < 150 {
 		t.Errorf("only %d texts compared", seen)
+	}
+}
+
+var fileCell = regexp.MustCompile(`<td[^>]*>([^<]*)</td>`)
+
+// The cells of the page are those of the file, in the same order.
+func TestView_SameCellsAsTheFile(t *testing.T) {
+	c := parse(t, sample)
+	var file, page []string
+	for _, m := range fileCell.FindAllStringSubmatch(render(t, testTrace(), c), -1) {
+		file = append(file, html.UnescapeString(m[1]))
+	}
+	for _, s := range NewView(testTrace(), c).Sections {
+		if s.Table == nil {
+			continue
+		}
+		for _, row := range append(slices.Clone(s.Table.Rows), s.Table.Total) {
+			for _, c := range row {
+				page = append(page, c.Text)
+			}
+		}
+	}
+	if len(page) < 50 || !slices.Equal(file, page) {
+		t.Errorf("cells of the file:\n%q\ncells of the page:\n%q", file, page)
 	}
 }
 

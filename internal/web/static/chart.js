@@ -90,6 +90,7 @@ export function chart(plot, heading, say) {
   area.addEventListener("pointerleave", () => drawing && select(-1));
   area.addEventListener("blur", () => drawing && select(-1));
   area.addEventListener("keydown", (event) => {
+    if (!drawing) return;
     const move = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     if (event.key === "Escape") select(-1);
     if (!move || event.ctrlKey || event.altKey || event.metaKey) return;
