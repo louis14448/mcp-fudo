@@ -320,3 +320,16 @@ func TestAddJitter(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginURLFor(t *testing.T) {
+	for base, want := range map[string]string{
+		"https://api.fu.do":          "https://auth.fu.do/api",
+		"https://api.fu.do/":         "https://auth.fu.do/api",
+		"http://127.0.0.1:8080":      "http://127.0.0.1:8080/authenticate",
+		"https://api.fu.do.evil.com": "https://api.fu.do.evil.com/authenticate",
+	} {
+		if got := New(base, "u", "p", time.Second).loginURL; got != want {
+			t.Errorf("login of %s = %s, want %s", base, got, want)
+		}
+	}
+}

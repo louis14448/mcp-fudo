@@ -44,8 +44,25 @@ const (
 // past the end of the list reuse its last value.
 var rateLimitBackoff = []time.Duration{5 * time.Second, 15 * time.Second, 30 * time.Second, 60 * time.Second}
 
+// FUDO logs in on a host of its own. The former address on the API host,
+// /authenticate, answers 401 to valid credentials since December 2026.
+const (
+	apiURL   = "https://api.fu.do"
+	loginURL = "https://auth.fu.do/api"
+)
+
+// loginURLFor returns the login address that goes with an API address. Any
+// other server than FUDO, such as a test server, logs in on /authenticate.
+func loginURLFor(baseURL string) string {
+	if strings.TrimRight(baseURL, "/") == apiURL {
+		return loginURL
+	}
+	return baseURL + "/authenticate"
+}
+
 type Client struct {
 	baseURL    string
+	loginURL   string
 	login      string
 	password   string
 	httpClient *http.Client
@@ -94,6 +111,7 @@ func New(baseURL, login, password string, timeout time.Duration, opts ...Option)
 	}
 	c := &Client{
 		baseURL:     baseURL,
+		loginURL:    loginURLFor(baseURL),
 		login:       login,
 		password:    password,
 		httpClient:  &http.Client{Timeout: timeout},
@@ -123,7 +141,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // authenticate logs in and returns a new token.
 func (c *Client) authenticate(ctx context.Context) (string, error) {
 	body, _ := json.Marshal(map[string]string{"login": c.login, "password": c.password})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/authenticate", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.loginURL, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
