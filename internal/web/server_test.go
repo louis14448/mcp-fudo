@@ -26,6 +26,7 @@ type fakeEngine struct {
 	results chan engine.Result
 	got     engine.Request
 	crash   bool
+	calls   int            // data calls made at once, 1 if zero
 	onStop  *engine.Result // returned after Stop, as a run that had just ended
 }
 
@@ -36,7 +37,9 @@ func (f *fakeEngine) Run(ctx context.Context, req engine.Request, onCall func(en
 	if f.crash {
 		panic("boom")
 	}
-	onCall(engine.Call{Tool: "get_sales", Args: "group_by=product", Number: 1})
+	for i := range max(f.calls, 1) {
+		onCall(engine.Call{Tool: "get_sales", Args: "group_by=product", Number: i + 1})
+	}
 	select {
 	case r := <-f.results:
 		return r
@@ -262,7 +265,7 @@ func TestRun_ReportIsSavedListedAndServed(t *testing.T) {
 		t.Fatalf("run = %d %s", code, body)
 	}
 	s := a.wait(t, func(s state) bool { return s.Calls == 1 })
-	if s.Phase != phaseRunning || s.Question != "Ventes ?" || s.Tool != "get_sales" || s.MaxCalls != 25 {
+	if s.Phase != phaseRunning || s.Question != "Ventes ?" || len(s.Steps) != 1 || s.Steps[0].Title != "Ventes" || s.MaxCalls != 25 {
 		t.Errorf("state = %+v", s)
 	}
 	if code, body := a.do(t, "POST", "/api/run", question, nil); code != http.StatusConflict || !strings.Contains(body, "déjà en cours") {
@@ -486,6 +489,28 @@ func TestReport_Refused(t *testing.T) {
 	}
 	if code, body := a.do(t, "GET", "/api/reports/"+e.HTML, "", nil); code != http.StatusInternalServerError || !strings.Contains(body, "HTML") {
 		t.Errorf("damaged report = %d %s", code, body)
+	}
+}
+
+func TestRun_Steps(t *testing.T) {
+	a := newTestApp(t).open(t)
+	a.engine.calls = 27 // calls refused past the cap are told too
+	summary := `{"title":"T","period":"","summary":"S","complete":true,"notes":[],"blocks":[]}`
+	a.answer(t, summary)
+	// A page opened late gets every step.
+	s := a.wait(t, ended)
+	if len(s.Steps) != 27 || s.Calls != 27 {
+		t.Fatalf("%d steps, %d calls, want 27", len(s.Steps), s.Calls)
+	}
+	for i, step := range s.Steps {
+		if step.Title != "Ventes" || step.Detail != "group_by=product" || step.AtMS < 0 || (i > 0 && step.AtMS < s.Steps[i-1].AtMS) {
+			t.Errorf("step %d = %+v", i, step)
+		}
+	}
+	a.engine.calls = 1
+	a.answer(t, summary)
+	if s = a.wait(t, ended); len(s.Steps) != 1 {
+		t.Errorf("the next run has %d steps, want 1", len(s.Steps))
 	}
 }
 

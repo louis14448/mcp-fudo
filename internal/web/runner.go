@@ -44,8 +44,7 @@ type state struct {
 	ElapsedMS int64         `json:"elapsed_ms"`
 	Calls     int           `json:"calls"`
 	MaxCalls  int           `json:"max_calls"`
-	Tool      string        `json:"tool"`
-	Args      string        `json:"args"`
+	Steps     []step        `json:"steps"` // only grows during a run: copies of the state share it
 	Outcome   string        `json:"outcome"`
 	Message   string        `json:"message"`
 	CostUSD   *float64      `json:"cost_usd"` // null when unknown
@@ -76,7 +75,7 @@ type runner struct {
 }
 
 func newRunner(e engine.Engine, store *report.Store, limits Limits) *runner {
-	r := &runner{engine: e, store: store, limits: limits, state: state{Phase: phaseIdle}, subs: map[chan state]struct{}{}}
+	r := &runner{engine: e, store: store, limits: limits, state: state{Phase: phaseIdle, Steps: []step{}}, subs: map[chan state]struct{}{}}
 	r.life, r.endLife = context.WithCancel(context.Background())
 	return r
 }
@@ -101,7 +100,7 @@ func (r *runner) start(question, model string) error {
 	ctx, cancel := context.WithCancel(r.life)
 	r.stop = cancel
 	r.started = time.Now()
-	r.state = state{Phase: phaseRunning, Question: question, Model: model, MaxCalls: r.limits.MaxCalls}
+	r.state = state{Phase: phaseRunning, Question: question, Model: model, MaxCalls: r.limits.MaxCalls, Steps: []step{}}
 	r.publish()
 	r.wg.Go(func() {
 		defer cancel()
@@ -121,7 +120,7 @@ func (r *runner) run(ctx context.Context, question, model string) {
 		Question: question, Model: model,
 		MaxUSD: r.limits.MaxUSD, MaxCalls: r.limits.MaxCalls, MaxTime: r.limits.MaxTime,
 	}, func(c engine.Call) {
-		r.update(func(s *state) { s.Tool, s.Args, s.Calls = c.Tool, c.Args, c.Number })
+		r.update(func(s *state) { s.Steps, s.Calls = append(s.Steps, newStep(c, time.Since(r.started))), c.Number })
 	})
 	slog.Info("question ended", "status", res.Status, "model", res.ModelID, "calls", len(res.Calls),
 		"cost_estimate_usd", costText(res.CostUSD), "duration", res.EndedAt.Sub(res.StartedAt).Round(time.Second).String())
