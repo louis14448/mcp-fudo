@@ -4,6 +4,10 @@ const $ = (id) => document.getElementById(id);
 let state = { phase: "idle" };
 let received = 0; // local time of the last state, to run the clock
 let sending = false;
+let missed = false; // the live events were cut: something may have ended meanwhile
+
+const retryDelay = 3000;
+const expired = "Accès expiré. Appuie sur Entrée dans le terminal de mcp-fudo-web.";
 
 const steps = {
   stopping: "Arrêt en cours…",
@@ -122,11 +126,12 @@ function receive(next) {
   }
   if (busy) {
     $("outcome").hidden = true;
-  } else if (state.outcome && (first || wasBusy)) {
+  } else if (state.outcome && (first || wasBusy || missed)) {
     finished();
   }
   show();
-  if (first || (wasBusy && !busy)) loadReports();
+  if (first || missed || (wasBusy && !busy)) loadReports();
+  missed = false;
 }
 
 async function post(path, body) {
@@ -137,7 +142,7 @@ async function post(path, body) {
       body: JSON.stringify(body || {}),
     });
     if (answer.ok) return "";
-    if (answer.status === 403) return "Accès expiré. Appuie sur Entrée dans le terminal de mcp-fudo-web.";
+    if (answer.status === 403) return expired;
     return (await answer.json()).error;
   } catch {
     return "L'application ne répond plus. Relance mcp-fudo-web.";
@@ -168,9 +173,30 @@ $("stop").addEventListener("click", async () => {
   if (error) showOutcome("failed", error, "");
 });
 
-const events = new EventSource("/api/events");
-events.onmessage = (event) => receive(JSON.parse(event.data));
-events.onerror = () => { $("offline").hidden = false; };
-events.onopen = () => { $("offline").hidden = true; };
+// offlineReason tells why the live events stopped: an EventSource does not say.
+async function offlineReason() {
+  try {
+    const answer = await fetch("/api/reports");
+    return answer.status === 403 ? expired : "Connexion interrompue, nouvel essai en cours…";
+  } catch {
+    return "L'application ne répond plus. Si elle est arrêtée, relance mcp-fudo-web.";
+  }
+}
+
+// connect follows the live events. A refused EventSource never tries again on
+// its own, so this does: a tab left open works again once a new link is used.
+function connect() {
+  const events = new EventSource("/api/events");
+  events.onmessage = (event) => receive(JSON.parse(event.data));
+  events.onopen = () => { $("offline").hidden = true; };
+  events.onerror = async () => {
+    events.close();
+    missed = true;
+    $("offline").textContent = await offlineReason();
+    $("offline").hidden = false;
+    setTimeout(connect, retryDelay);
+  };
+}
+connect();
 
 setInterval(tick, 1000);

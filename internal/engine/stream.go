@@ -256,17 +256,17 @@ func (s *stream) toolResults(e event) *halt {
 		text := resultText(b.Content)
 		for _, prefix := range cutPrefixes {
 			if strings.HasPrefix(text, prefix) {
-				call.Error = true
+				call.Fail("result cut by Claude Code")
 				return unsafe("Claude Code a coupé un résultat trop grand : le rapport aurait été incomplet. Pose une question sur une période plus courte.")
 			}
 		}
-		call.Error = b.IsError
 		if !b.IsError {
 			s.good++
 			continue
 		}
 		// Only an error can hold a marker: FUDO text cannot imitate it.
 		s.lastFail = text
+		call.Fail(text)
 		for _, marker := range []string{tools.MarkerCalls, tools.MarkerDeadline} {
 			if s.limit == "" && strings.Contains(s.lastFail, marker) {
 				s.limit, s.refusedTurn = marker, p.turn
