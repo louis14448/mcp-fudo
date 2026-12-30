@@ -17,16 +17,14 @@ type leanSpec struct {
 	// categoryKind and written as "category" (raw id kept if unresolved).
 	categoryIDField string
 	categoryKind    string
-	// flattenSubcategories lists nested subcategories as top-level items.
-	flattenSubcategories bool
 }
 
 var leanSpecs = map[string]leanSpec{
 	kindProducts:             {fields: []string{"id", "name", "price", "active"}, categoryIDField: "productCategoryId", categoryKind: kindProductCategories},
 	kindIngredients:          {fields: []string{"id", "name", "cost", "stock"}, categoryIDField: "ingredientCategoryId", categoryKind: kindIngredientCategories},
-	kindProviders:            {fields: []string{"id", "name", "active", "comment", "currentAccountBalance"}},
+	kindProviders:            {fields: []string{"id", "name", "active", "comment"}},
 	kindPaymentTypes:         {fields: []string{"id", "name", "active"}},
-	kindProductCategories:    {fields: []string{"id", "name", "parentId"}, flattenSubcategories: true},
+	kindProductCategories:    {fields: []string{"id", "name", "parentId"}},
 	kindIngredientCategories: {fields: []string{"id", "name"}},
 	kindKitchens:             {fields: []string{"id", "name"}},
 	kindRooms:                {fields: []string{"id", "name", "active"}},
@@ -45,8 +43,7 @@ func referentialDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 	entries := []entry{
 		{"get_products", "Produits (actifs et inactifs) : id, nom, catégorie, prix, actif.", kindProducts, "", nil},
 		{"get_ingredients", "Ingrédients : id, nom, catégorie, coût, stock.", kindIngredients, "", nil},
-		{"get_providers", "Fournisseurs : id, nom, actif, commentaire, solde compte courant.", kindProviders, "", nil},
-		{"get_guests", "Liste des clients enregistrés avec adresse et remise.", "", "/guests", nil},
+		{"get_providers", "Fournisseurs : id, nom, actif, commentaire. FUDO ne donne plus le solde du compte courant.", kindProviders, "", nil},
 		{"get_payment_types", "Types de paiement (espèces, carte, Rappi, UberEats…) : id, nom, actif.", kindPaymentTypes, "", nil},
 		{"get_product_categories", "Catégories et sous-catégories de produits : id, nom, parentId.", kindProductCategories, "", nil},
 		{"get_ingredient_categories", "Catégories d'ingrédients (PROTEINAS, SALSA, EMBALAJE…).", kindIngredientCategories, "", nil},
@@ -87,31 +84,51 @@ func referentialDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 					}
 					return string(data), nil
 				}
-				items, err := leanReferential(ctx, cat, e.kind)
-				if err != nil {
-					return "", err
-				}
-				return compactJSON(items)
+				return leanReferential(ctx, cat, e.kind)
 			},
 		}
 	}
-	return defs
+	return append(defs, guestsDef(client))
 }
 
-// leanReferential returns the cached referential of kind reduced to its
-// lean fields, sorted by id.
-func leanReferential(ctx context.Context, cat *Catalog, kind string) ([]map[string]any, error) {
+// guestFields renames the /v1alpha1/customers fields to the ones of the old
+// /guests route.
+var guestFields = map[string]string{
+	"vatNumber":           "fiscalNumber",
+	"houseAccountEnabled": "hasCurrentAccount",
+	"houseAccountBalance": "currentAccountBalance",
+	"paymentMethodId":     "paymentTypeId",
+}
+
+func guestsDef(client fudo.FudoClient) Definition {
+	return Definition{
+		Name:        "get_guests",
+		Description: "Liste des clients enregistrés avec adresse et remise.",
+		Handler: func(ctx context.Context, _ map[string]any) (string, error) {
+			doc, err := fetchV1List(ctx, client, v1Prefix+"/customers", url.Values{
+				"fields[customer]": {"active,address,comment,createdAt,discountPercentage,email,fiscalAddress,houseAccountBalance,houseAccountEnabled,name,paymentMethod,phone,vatNumber"},
+				"sort":             {"id"},
+			})
+			if err != nil {
+				return "", err
+			}
+			return compactJSON(v1Objects(doc, guestFields))
+		},
+	}
+}
+
+// leanReferential encodes the cached referential of kind reduced to its lean
+// fields, sorted by id.
+func leanReferential(ctx context.Context, cat *Catalog, kind string) (string, error) {
 	spec := leanSpecs[kind]
 	items, err := cat.Items(ctx, kind)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	if spec.flattenSubcategories {
-		items = flattenSubcategories(items)
-	}
+	lookup := nameLookup{cat: cat}
 	var categories map[string]string
 	if spec.categoryKind != "" {
-		categories = cat.namesOrNil(ctx, spec.categoryKind)
+		categories = lookup.names(ctx, spec.categoryKind)
 	}
 	out := make([]map[string]any, len(items))
 	for i, it := range items {
@@ -121,31 +138,5 @@ func leanReferential(ctx context.Context, cat *Catalog, kind string) ([]map[stri
 		}
 		out[i] = lean
 	}
-	return out, nil
-}
-
-// flattenSubcategories lists each category and its nested subcategories once,
-// sorted by id (FUDO repeats some children at the top level).
-func flattenSubcategories(items []map[string]any) []map[string]any {
-	seen := make(map[string]bool, len(items))
-	var out []map[string]any
-	var add func(obj map[string]any)
-	add = func(obj map[string]any) {
-		if id := idKey(obj["id"]); id != "" && !seen[id] {
-			seen[id] = true
-			out = append(out, obj)
-		}
-		if subs, ok := obj["subcategories"].([]any); ok {
-			for _, s := range subs {
-				if sub, ok := s.(map[string]any); ok {
-					add(sub)
-				}
-			}
-		}
-	}
-	for _, it := range items {
-		add(it)
-	}
-	sortByID(out)
-	return out
+	return lookup.output(out)
 }

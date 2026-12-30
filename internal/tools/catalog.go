@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,18 +30,24 @@ const (
 type catalogSource struct {
 	path   string
 	params url.Values
+	// rename maps a /v1alpha1 field to the name the tools use for it.
+	rename map[string]string
 }
 
+// catalogSources lists where each referential comes from. FUDO moved most of
+// them to /v1alpha1 in 2026; the products, ingredients and rooms still answer
+// on their old route.
 var catalogSources = map[string]catalogSource{
-	kindProducts:             {"/products", url.Values{"a": {"-1"}}},
-	kindIngredients:          {"/ingredients", nil},
-	kindPaymentTypes:         {"/payment_types", nil},
-	kindProductCategories:    {"/product_categories", nil},
-	kindIngredientCategories: {"/ingredient_categories", nil},
-	kindRooms:                {"/rooms", nil},
-	kindKitchens:             {"/kitchens", nil},
-	kindCashRegisters:        {"/cash_registers", nil},
-	kindProviders:            {"/providers", nil},
+	kindProducts:             {path: "/products", params: url.Values{"a": {"-1"}}},
+	kindIngredients:          {path: "/ingredients"},
+	kindRooms:                {path: "/rooms"},
+	kindPaymentTypes:         {path: v1Prefix + "/payment-methods"},
+	kindProductCategories:    {path: v1Prefix + "/product-categories", rename: map[string]string{"parentCategoryId": "parentId"}},
+	kindIngredientCategories: {path: v1Prefix + "/ingredient-categories"},
+	kindKitchens:             {path: v1Prefix + "/kitchens"},
+	// Without fields[...] these two routes answer with ids or names only.
+	kindCashRegisters: {path: v1Prefix + "/cash-registers", params: url.Values{"fields[cashRegister]": {"name,active,isDefault"}}},
+	kindProviders:     {path: v1Prefix + "/providers", params: url.Values{"fields[provider]": {"name,active,comment,email,phone,address,fiscalNumber"}}},
 }
 
 // Catalog is an in-memory, TTL-based cache of FUDO referential endpoints.
@@ -72,7 +79,8 @@ func NewCatalog(client fudo.FudoClient, ttl time.Duration) *Catalog {
 	return &Catalog{client: client, ttl: ttl, now: time.Now, entries: map[string]*catalogEntry{}}
 }
 
-// Raw returns the cached raw FUDO response for kind.
+// Raw returns the cached FUDO objects for kind with all their fields: the raw
+// response of an old route, or the flattened list of a /v1alpha1 route.
 func (c *Catalog) Raw(ctx context.Context, kind string) ([]byte, error) {
 	e, err := c.load(ctx, kind)
 	if err != nil {
@@ -91,8 +99,8 @@ func (c *Catalog) Items(ctx context.Context, kind string) ([]map[string]any, err
 	return e.items, nil
 }
 
-// Names returns an id -> name lookup for kind (product categories include
-// their nested subcategories). The map is shared: never modify it.
+// Names returns an id -> name lookup for kind. The map is shared: never modify
+// it.
 func (c *Catalog) Names(ctx context.Context, kind string) (map[string]string, error) {
 	e, err := c.load(ctx, kind)
 	if err != nil {
@@ -101,14 +109,32 @@ func (c *Catalog) Names(ctx context.Context, kind string) (map[string]string, er
 	return e.names, nil
 }
 
-// namesOrNil is Names for best-effort name resolution: on error it returns
-// nil, and callers then fall back to raw ids.
-func (c *Catalog) namesOrNil(ctx context.Context, kind string) map[string]string {
-	names, err := c.Names(ctx, kind)
+// nameLookup resolves names for one tool answer. A referential that fails does
+// not fail the tool: the ids stay, and the answer says which names are missing.
+type nameLookup struct {
+	cat     *Catalog
+	missing []string
+}
+
+// names returns the names of kind, or nil when they cannot be read.
+func (l *nameLookup) names(ctx context.Context, kind string) map[string]string {
+	names, err := l.cat.Names(ctx, kind)
 	if err != nil {
+		l.missing = append(l.missing, err.Error()) // names the kind
 		return nil
 	}
 	return names
+}
+
+// output encodes data, wrapped with a note when some names are missing.
+func (l *nameLookup) output(data any) (string, error) {
+	if len(l.missing) == 0 {
+		return compactJSON(data)
+	}
+	return compactJSON(map[string]any{
+		"note": "Names missing, ids shown instead: " + strings.Join(l.missing, "; "),
+		"data": data,
+	})
 }
 
 type catalogSnapshot struct {
@@ -137,11 +163,7 @@ func (c *Catalog) load(ctx context.Context, kind string) (catalogSnapshot, error
 		return catalogSnapshot{e.raw, e.items, e.names}, nil
 	}
 
-	data, err := c.client.Get(ctx, src.path, src.params)
-	if err != nil {
-		return catalogSnapshot{}, err
-	}
-	items, err := decodeObjects(data)
+	data, items, err := src.fetch(ctx, c.client)
 	if err != nil {
 		return catalogSnapshot{}, fmt.Errorf("%s: %w", kind, err)
 	}
@@ -149,26 +171,34 @@ func (c *Catalog) load(ctx context.Context, kind string) (catalogSnapshot, error
 	return catalogSnapshot{e.raw, e.items, e.names}, nil
 }
 
-// buildNames maps id -> name, including nested "subcategories".
+// fetch reads the referential and returns it encoded and decoded, by id.
+func (src catalogSource) fetch(ctx context.Context, client fudo.FudoClient) ([]byte, []map[string]any, error) {
+	if !strings.HasPrefix(src.path, v1Prefix+"/") {
+		data, err := client.Get(ctx, src.path, src.params)
+		if err != nil {
+			return nil, nil, err
+		}
+		items, err := decodeObjects(data)
+		return data, items, err
+	}
+	doc, err := fetchV1List(ctx, client, src.path, src.params)
+	if err != nil {
+		return nil, nil, err
+	}
+	items := v1Objects(doc, src.rename)
+	sortByID(items)
+	data, err := compactJSON(items)
+	return []byte(data), items, err
+}
+
+// buildNames maps id -> name.
 func buildNames(items []map[string]any) map[string]string {
 	names := make(map[string]string, len(items))
-	var add func(obj map[string]any)
-	add = func(obj map[string]any) {
-		if name, ok := obj["name"].(string); ok {
-			if id := idKey(obj["id"]); id != "" {
-				names[id] = name
-			}
-		}
-		if subs, ok := obj["subcategories"].([]any); ok {
-			for _, s := range subs {
-				if sub, ok := s.(map[string]any); ok {
-					add(sub)
-				}
-			}
-		}
-	}
 	for _, it := range items {
-		add(it)
+		name, _ := it["name"].(string)
+		if id := idKey(it["id"]); id != "" && name != "" {
+			names[id] = name
+		}
 	}
 	return names
 }

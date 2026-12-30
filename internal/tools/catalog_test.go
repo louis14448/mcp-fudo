@@ -22,7 +22,7 @@ func TestCatalog_cacheHitAndExpiry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := client.callCount("/kitchens"); n != 1 {
+	if n := client.callCount("/v1alpha1/kitchens"); n != 1 {
 		t.Fatalf("fetches within TTL = %d, want 1", n)
 	}
 
@@ -30,7 +30,7 @@ func TestCatalog_cacheHitAndExpiry(t *testing.T) {
 	if _, err := cat.Names(ctx, kindKitchens); err != nil {
 		t.Fatal(err)
 	}
-	if n := client.callCount("/kitchens"); n != 1 {
+	if n := client.callCount("/v1alpha1/kitchens"); n != 1 {
 		t.Fatalf("fetches before expiry = %d, want 1", n)
 	}
 
@@ -38,7 +38,7 @@ func TestCatalog_cacheHitAndExpiry(t *testing.T) {
 	if _, err := cat.Raw(ctx, kindKitchens); err != nil {
 		t.Fatal(err)
 	}
-	if n := client.callCount("/kitchens"); n != 2 {
+	if n := client.callCount("/v1alpha1/kitchens"); n != 2 {
 		t.Fatalf("fetches after expiry = %d, want 2", n)
 	}
 }
@@ -52,7 +52,7 @@ func TestCatalog_kindsAreIndependent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if client.callCount("/rooms") != 1 || client.callCount("/kitchens") != 1 {
+	if client.callCount("/rooms") != 1 || client.callCount("/v1alpha1/kitchens") != 1 {
 		t.Errorf("calls = %v, want one per kind", client.calls)
 	}
 }
@@ -73,7 +73,7 @@ func TestCatalog_concurrentLoadsFetchOnce(t *testing.T) {
 		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
 			fetches.Add(1)
 			time.Sleep(10 * time.Millisecond)
-			return []byte(`{"1":{"id":1,"name":"Barra"}}`), nil
+			return []byte(`{"data":[{"type":"Kitchen","id":"1","attributes":{"name":"Barra"}}]}`), nil
 		},
 	}
 	cat := NewCatalog(mock, time.Hour)
@@ -101,7 +101,7 @@ func TestCatalog_errorsAreNotCached(t *testing.T) {
 			if fail {
 				return nil, errors.New("boom")
 			}
-			return []byte(`{"1":{"id":1,"name":"Barra"}}`), nil
+			return []byte(`{"data":[{"type":"Kitchen","id":"1","attributes":{"name":"Barra"}}]}`), nil
 		},
 	}
 	cat := NewCatalog(mock, time.Hour)
@@ -126,7 +126,7 @@ func TestCatalog_namesIncludeSubcategories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]string{"3": "FRENCHTAKOS", "5": "PROTEINAS", "40": "FRITOS"} {
+	for id, want := range map[string]string{"6": "BEBIDAS DEMO", "38": "JUGOS DEMO"} {
 		if names[id] != want {
 			t.Errorf("names[%s] = %q, want %q", id, names[id], want)
 		}

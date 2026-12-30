@@ -2,98 +2,62 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 )
 
+var may27 = map[string]any{"t1": "2026-05-27", "t2": "2026-05-27"}
+
+// may27Filter is the Santiago day of may27 (UTC-4), end included.
+const may27Filter = "and(gte.2026-05-27T04:00:00Z,lte.2026-05-28T03:59:59Z)"
+
 func TestGetStockMovements_lean(t *testing.T) {
-	client := newFixtureClient(t, map[string][]byte{"/products": productsWith404(t)})
-	out := callTool(t, allDefs(client), "get_stock_movements", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"})
+	client := newFixtureClient(t, nil)
+	out := callTool(t, allDefs(client), "get_stock_movements", may27)
 
-	want := `[{"createdAt":"2026-05-27T22:30:30-04:00","delta":-1,"eventType":"addition-create","id":1003,"product":"COCA COLA","productId":404,"resulting":116,"saleId":8002}]`
+	want := `[` +
+		`{"createdAt":"2026-05-27T22:30:30-04:00","delta":-3,"eventType":"manual","id":1007,"productId":999,"reason":"merma","resulting":0},` +
+		`{"createdAt":"2026-05-27T22:30:30-04:00","delta":-0.09,"eventType":"addition-create","id":1006,"ingredient":"CAJA DEMO","ingredientId":220,"resulting":99.82,"saleId":8002},` +
+		`{"createdAt":"2026-05-27T22:30:30-04:00","delta":-0.09,"eventType":"addition-create","id":1005,"ingredient":"CAJA DEMO","ingredientId":220,"resulting":99.91,"saleId":8002},` +
+		`{"createdAt":"2026-05-27T22:30:30-04:00","delta":5.5,"eventType":"expense-create","expenseId":77,"id":1004,"ingredient":"CAJA DEMO","ingredientId":220,"resulting":100},` +
+		`{"createdAt":"2026-05-27T22:30:30-04:00","delta":-1,"eventType":"addition-create","id":1003,"product":"REFRESCO DEMO","productId":404,"resulting":116,"saleId":8001}` +
+		`]`
 	if out != want {
 		t.Errorf("output =\n%s\nwant\n%s", out, want)
 	}
-	if got := client.params["/stock_movements"].Get("t1"); got != "2026-05-27T04:00:00.000Z" {
-		t.Errorf("t1 = %q, want 2026-05-27T04:00:00.000Z", got)
-	}
-}
-
-func TestGetStockMovements_ingredientAndExpense(t *testing.T) {
-	movements := []byte(`[{"id":1,"eventType":"expense-create","delta":5.5,"productId":null,"ingredientId":220,"expense":{"id":77,"amount":1000},"sale":null,"comment":""}]`)
-	client := newFixtureClient(t, map[string][]byte{"/stock_movements": movements})
-	out := callTool(t, allDefs(client), "get_stock_movements", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"})
-
-	want := `[{"delta":5.5,"eventType":"expense-create","expenseId":77,"id":1,"ingredient":"Caja demo","ingredientId":220}]`
-	if out != want {
-		t.Errorf("output =\n%s\nwant\n%s", out, want)
+	if got := client.params["/v1alpha1/stock-movements"].Get("filter[createdAt]"); got != may27Filter {
+		t.Errorf("filter = %q, want %q", got, may27Filter)
 	}
 }
 
 func TestGetStockMovements_summary(t *testing.T) {
-	movements := []byte(`[
-		{"id":1,"eventType":"addition-create","delta":-1.0,"productId":404,"ingredientId":null},
-		{"id":2,"eventType":"addition-create","delta":-2.0,"productId":404,"ingredientId":null},
-		{"id":3,"eventType":"manual","delta":10.0,"productId":404,"ingredientId":null},
-		{"id":4,"eventType":"combo-addition-create","delta":-0.09,"productId":null,"ingredientId":220},
-		{"id":5,"eventType":"combo-addition-create","delta":-0.09,"productId":null,"ingredientId":220},
-		{"id":6,"eventType":"combo-addition-create","delta":-0.09,"productId":null,"ingredientId":220},
-		{"id":7,"eventType":"manual","delta":-3.0,"productId":999,"ingredientId":null}
-	]`)
-	client := newFixtureClient(t, map[string][]byte{
-		"/stock_movements": movements,
-		"/products":        productsWith404(t),
-	})
-	out := callTool(t, allDefs(client), "get_stock_movements", map[string]any{"t1": "2026-05-27", "t2": "2026-05-28", "summary": "true"})
+	out := callTool(t, allDefs(newFixtureClient(t, nil)), "get_stock_movements",
+		map[string]any{"t1": "2026-05-27", "t2": "2026-05-27", "summary": "true"})
 
 	want := `[` +
 		`{"byEvent":{"manual":-3},"delta":-3,"movements":1,"productId":999},` +
-		`{"byEvent":{"combo-addition-create":-0.27},"delta":-0.27,"ingredient":"Caja demo","ingredientId":220,"movements":3},` +
-		`{"byEvent":{"addition-create":-3,"manual":10},"delta":7,"movements":3,"product":"COCA COLA","productId":404}` +
+		`{"byEvent":{"addition-create":-1},"delta":-1,"movements":1,"product":"REFRESCO DEMO","productId":404},` +
+		`{"byEvent":{"addition-create":-0.18,"expense-create":5.5},"delta":5.32,"ingredient":"CAJA DEMO","ingredientId":220,"movements":3}` +
 		`]`
 	if out != want {
 		t.Errorf("output =\n%s\nwant\n%s", out, want)
 	}
 }
 
-func TestGetStockMovements_catalogFailureKeepsIDs(t *testing.T) {
-	mock := &mockClient{
-		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
-			if path == "/stock_movements" {
-				return []byte(`[{"id":1,"delta":-1.0,"productId":404,"sale":{"id":9}}]`), nil
-			}
-			return nil, context.DeadlineExceeded
-		},
-	}
-	defs := stockDefs(mock, NewCatalog(mock, time.Hour))
-	out, err := findDef(defs, "get_stock_movements").Handler(context.Background(), map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"})
-	if err != nil {
-		t.Fatalf("Handler() error = %v", err)
-	}
-	if want := `[{"delta":-1,"id":1,"productId":404,"saleId":9}]`; out != want {
-		t.Errorf("output = %s, want %s", out, want)
-	}
-}
-
 func TestGetCashMovements(t *testing.T) {
-	mock := &mockClient{
-		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
-			if path != "/cash_movements" {
-				t.Errorf("path = %q, want /cash_movements", path)
-			}
-			return []byte(`{}`), nil
-		},
+	client := newFixtureClient(t, nil)
+	out := callTool(t, allDefs(client), "get_cash_movements", may27)
+
+	want := `[{"amount":1500,"cashRegisterId":3,"comment":"cambio demo","createdAt":"2026-05-27T21:30:00-04:00","id":31,"paymentTypeId":1,"type":"outcome","userId":70}]`
+	if out != want {
+		t.Errorf("output =\n%s\nwant\n%s", out, want)
 	}
-	defs := cashDefs(mock, NewCatalog(mock, time.Hour))
-	def := findDef(defs, "get_cash_movements")
-	if def == nil {
-		t.Fatal("get_cash_movements not found")
-	}
-	_, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-31"})
-	if err != nil {
-		t.Fatalf("Handler() error = %v", err)
+	if got := client.params["/v1alpha1/cash-movements"].Get("filter[createdAt]"); got != may27Filter {
+		t.Errorf("filter = %q, want %q", got, may27Filter)
 	}
 }
 
@@ -104,38 +68,54 @@ func withNow(t *testing.T, now time.Time) {
 	t.Cleanup(func() { nowFunc = prev })
 }
 
+// countsClient answers the two cash count requests: closed is the answer for a
+// closing date filter, open the one for the counts still open. It records the
+// closing date filter and fails every other route.
+func countsClient(t *testing.T, closed, open string, filter *string) *mockClient {
+	t.Helper()
+	return &mockClient{getFunc: func(_ context.Context, path string, params url.Values) ([]byte, error) {
+		if path != "/v1alpha1/cash-counts" {
+			return nil, errors.New("boom")
+		}
+		if f := params.Get("filter[closedAt]"); f != "is.null" {
+			if filter != nil {
+				*filter = f
+			}
+			return []byte(closed), nil
+		}
+		return []byte(open), nil
+	}}
+}
+
 func TestGetCashCounts_dateRange(t *testing.T) {
 	cases := []struct {
 		name   string
 		now    time.Time
 		params map[string]any
-		t1, t2 string
+		want   string
 	}{
 		// 2026-06-10T02:00Z is still 2026-06-09 in Santiago winter time (UTC-4):
 		// 30 days ending on 2026-06-09, which is included.
 		{"default last 30 days", time.Date(2026, 6, 10, 2, 0, 0, 0, time.UTC), map[string]any{},
-			"2026-05-11T04:00:00.000Z", "2026-06-10T04:00:00.000Z"},
+			"and(gte.2026-05-11T04:00:00Z,lte.2026-06-10T03:59:59Z)"},
 		// 2026-12-02T03:30Z is 00:30 on 2026-12-02 in Santiago summer time (UTC-3).
 		{"default uses Santiago summer time", time.Date(2026, 12, 2, 3, 30, 0, 0, time.UTC), map[string]any{},
-			"2026-11-03T03:00:00.000Z", "2026-12-03T03:00:00.000Z"},
+			"and(gte.2026-11-03T03:00:00Z,lte.2026-12-03T02:59:59Z)"},
 		{"explicit range includes t2", time.Time{}, map[string]any{"t1": "2026-05-27", "t2": "2026-05-28"},
-			"2026-05-27T04:00:00.000Z", "2026-05-29T04:00:00.000Z"},
+			"and(gte.2026-05-27T04:00:00Z,lte.2026-05-29T03:59:59Z)"},
 		{"only t1 runs to today", time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC), map[string]any{"t1": "2026-05-01"},
-			"2026-05-01T04:00:00.000Z", "2026-09-02T04:00:00.000Z"},
+			"and(gte.2026-05-01T04:00:00Z,lte.2026-09-02T03:59:59Z)"},
 		{"only t2 keeps 30 days", time.Time{}, map[string]any{"t2": "2026-06-20"},
-			"2026-05-22T04:00:00.000Z", "2026-06-21T04:00:00.000Z"},
+			"and(gte.2026-05-22T04:00:00Z,lte.2026-06-21T03:59:59Z)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			withNow(t, tc.now)
-			client := newFixtureClient(t, nil)
-			out := callTool(t, allDefs(client), "get_cash_counts", tc.params)
-			p := client.params["/cash_counts"]
-			if p.Get("t1") != tc.t1 || p.Get("t2") != tc.t2 || p.Get("dateType") != "d" {
-				t.Errorf("params = %v, want t1=%s t2=%s dateType=d", p, tc.t1, tc.t2)
-			}
-			if !strings.HasPrefix(out, `[{"cashRegisterId":3,`) && !strings.HasPrefix(out, `[{"cashRegister":`) {
-				t.Errorf("output = %s", out)
+			var got string
+			client := countsClient(t, `{"data":[]}`, `{"data":[]}`, &got)
+			callTool(t, cashDefs(client, NewCatalog(client, time.Hour)), "get_cash_counts", tc.params)
+			if got != tc.want {
+				t.Errorf("filter = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -149,34 +129,65 @@ func TestGetCashCounts_invalidDate(t *testing.T) {
 			t.Errorf("expected error for %v", params)
 		}
 	}
-	if client.callCount("/cash_counts") != 0 {
+	if client.callCount("/v1alpha1/cash-counts") != 0 {
 		t.Error("FUDO called despite invalid date")
 	}
 }
 
-func TestGetCashCounts_dropsNulls(t *testing.T) {
-	withNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
-	out := callTool(t, allDefs(newFixtureClient(t, nil)), "get_cash_counts", map[string]any{})
-	for _, null := range []string{"null", `"comment"`, `"canceled"`, `"cashMovement"`} {
-		if strings.Contains(out, null) {
-			t.Errorf("output contains %s: %s", null, out)
-		}
-	}
-}
-
 func TestGetCashCounts_lean(t *testing.T) {
-	withNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
-	client := newFixtureClient(t, map[string][]byte{
-		"/cash_registers": []byte(`{"3":{"id":3,"name":"Servicio","active":true}}`),
-	})
+	client := newFixtureClient(t, nil)
 	defs := allDefs(client)
-	out := callTool(t, defs, "get_cash_counts", map[string]any{})
-	want := `[{"cashRegister":"Servicio","closedAt":"2026-05-27T22:33:12-04:00","fiscalIncome":0,"id":500,"income":20000,"incomeDetail":{"Efectivo":{"payments":2000,"tip":1000}},"init":10000,"leftoverDetail":{"Efectivo":10000,"FudoPagos":0,"Nota crédito / robo":5000,"Tarjeta":15000},"openedAt":"2026-05-27T12:24:31-04:00","realLeftover":30000}]`
+	out := callTool(t, defs, "get_cash_counts", may27)
+	want := `[{"cashRegister":"Terraza demo","closedAt":"2026-05-27T22:30:00-04:00","id":500,"income":20000,"incomeDetail":{"Efectivo demo":{"payments":15000,"tip":1000},"Tarjeta demo":{"payments":4000}},"init":10000,"leftoverDetail":{"77":0,"Efectivo demo":24500,"Tarjeta demo":4000},"openedAt":"2026-05-27T12:00:00-04:00","outcome":1500,"realLeftover":28500}]`
 	if out != want {
 		t.Errorf("output =\n%s\nwant\n%s", out, want)
 	}
-	if raw := callTool(t, defs, "get_cash_counts", map[string]any{"full": "true"}); raw != string(fixture(t, "cash_counts")) {
-		t.Errorf("full=true did not return the raw response: %s", raw)
+
+	full := callTool(t, defs, "get_cash_counts", map[string]any{"t1": "2026-05-27", "t2": "2026-05-27", "full": "true"})
+	if !strings.Contains(full, `"cashRegisterId":3`) || !strings.Contains(full, `"leftoverDetail":{"1":24500`) {
+		t.Errorf("full = %s", full)
+	}
+	if fields := client.params["/v1alpha1/cash-counts"].Get("fields[cashCount]"); !strings.Contains(fields, "outcomeDetailByDate") {
+		t.Errorf("full asked only for %s", fields)
+	}
+}
+
+func TestGetCashCounts_addsTheOpenOnesOfThePeriod(t *testing.T) {
+	count := func(id, opened, closed string) string {
+		return `{"type":"CashCount","id":"` + id + `","attributes":{"openedAt":"` + opened + `","closedAt":` + closed + `}}`
+	}
+	client := countsClient(t,
+		`{"data":[`+count("1", "2026-05-27T14:00:00Z", `"2026-05-28T02:00:00Z"`)+`]}`,
+		`{"data":[`+strings.Join([]string{
+			count("1", "2026-05-27T14:00:00Z", "null"), // closed between the two requests
+			count("2", "2026-05-27T15:00:00Z", "null"),
+			count("3", "2026-05-26T15:00:00Z", "null"),
+			count("4", "2026-05-28T04:00:00Z", "null"),
+		}, ",")+`]}`, nil)
+	out := callTool(t, cashDefs(client, NewCatalog(client, time.Hour)), "get_cash_counts", may27)
+	var got struct {
+		Note string
+		Data []struct {
+			ID       int
+			ClosedAt string
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(got.Data) != 2 || got.Data[0].ID != 2 || got.Data[1].ID != 1 || got.Data[1].ClosedAt == "" {
+		t.Errorf("counts = %+v, want the open 2, then the closed 1", got.Data)
+	}
+}
+
+func TestGetCashCounts_saysThatNamesAreMissing(t *testing.T) {
+	client := countsClient(t, string(fixture(t, "v1alpha1/cash-counts")), `{"data":[]}`, nil)
+	out := callTool(t, cashDefs(client, NewCatalog(client, time.Hour)), "get_cash_counts", may27)
+	if !strings.Contains(out, `"leftoverDetail":{"1":24500,"4":4000,"77":0}`) {
+		t.Errorf("ids are not kept: %s", out)
+	}
+	if !strings.Contains(out, `"note":"Names missing, ids shown instead: payment_types: `) {
+		t.Errorf("no note about the missing names: %s", out)
 	}
 }
 
@@ -189,44 +200,38 @@ func TestByPaymentTypeName_keepsIDOnCollision(t *testing.T) {
 
 func TestGetTips_lean(t *testing.T) {
 	client := newFixtureClient(t, nil)
-	out := callTool(t, allDefs(client), "get_tips", map[string]any{"t1": "2026-05-01", "t2": "2026-05-31"})
+	out := callTool(t, allDefs(client), "get_tips", may27)
 
-	want := `[{"amount":"1200.0","createdAt":"2026-05-27T22:30:02-04:00","id":91,"paymentType":"Tarjeta","saleId":8001}]`
+	want := `[{"amount":300.5,"canceled":true,"createdAt":"2026-05-27T21:00:00-04:00","id":90,"paymentTypeId":99},{"amount":1200,"createdAt":"2026-05-27T22:30:02-04:00","id":91,"paymentType":"Tarjeta demo","saleId":8001}]`
 	if out != want {
 		t.Errorf("output =\n%s\nwant\n%s", out, want)
 	}
-}
-
-func TestGetTips_canceledAndUnknownPaymentType(t *testing.T) {
-	tips := []byte(`{"2":{"id":2,"amount":"10.0","canceled":true,"paymentTypeId":99,"createdAt":"x","sale":{"id":5}},"1":{"id":1,"amount":"20.0","canceled":null,"paymentTypeId":1,"createdAt":"y","sale":null}}`)
-	client := newFixtureClient(t, map[string][]byte{"/tips": tips})
-	out := callTool(t, allDefs(client), "get_tips", map[string]any{"t1": "2026-05-01", "t2": "2026-05-31"})
-
-	want := `[{"amount":"20.0","createdAt":"y","id":1,"paymentType":"Efectivo"},{"amount":"10.0","canceled":true,"createdAt":"x","id":2,"paymentTypeId":99,"saleId":5}]`
-	if out != want {
-		t.Errorf("output =\n%s\nwant\n%s", out, want)
+	if got := client.params["/v1alpha1/tips"].Get("filter[createdAt]"); got != may27Filter {
+		t.Errorf("filter = %q, want %q", got, may27Filter)
 	}
 }
 
 func TestGetTipsSummary(t *testing.T) {
-	mock := &mockClient{
-		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
-			if path != "/tips_summary" {
-				t.Errorf("path = %q, want /tips_summary", path)
-			}
-			return []byte(`{"tipsCount":10,"total":"50000"}`), nil
-		},
+	answer := `{"data":{"type":"TipsSummary","id":"x","attributes":{"count":3,"total":4500.5}}}`
+	var body string
+	mock := &mockClient{postFunc: func(_ context.Context, path string, b any) ([]byte, error) {
+		if path != "/v1alpha1/tips/summaries" {
+			t.Errorf("path = %q", path)
+		}
+		raw, _ := json.Marshal(b)
+		body = string(raw)
+		return []byte(answer), nil
+	}}
+	defs := tipsDefs(mock)
+	if out := callTool(t, defs, "get_tips_summary", may27); out != `{"tipsCount":3,"total":4500.5}` {
+		t.Errorf("output = %s", out)
 	}
-	defs := tipsDefs(mock, NewCatalog(mock, time.Hour))
-	def := findDef(defs, "get_tips_summary")
-	if def == nil {
-		t.Fatal("get_tips_summary not found")
+	if want := `{"data":{"attributes":{"filter":{"createdAt":"` + may27Filter + `"}},"type":"TipsSummary"}}`; body != want {
+		t.Errorf("body = %s, want %s", body, want)
 	}
-	result, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-31"})
-	if err != nil {
-		t.Fatalf("Handler() error = %v", err)
-	}
-	if result == "" {
-		t.Error("expected non-empty result")
+
+	answer = `{"data":{"type":"TipsSummary","id":"x","attributes":{}}}`
+	if _, err := findDef(defs, "get_tips_summary").Handler(context.Background(), may27); err == nil {
+		t.Error("an answer without figures must be an error, not a zero")
 	}
 }

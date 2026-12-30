@@ -2,12 +2,15 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/url"
 
 	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
 
-func tipsDefs(client fudo.FudoClient, cat *Catalog) []Definition {
+func tipsDefs(client fudo.FudoClient) []Definition {
 	return []Definition{
 		{
 			Name:        "get_tips",
@@ -17,21 +20,22 @@ func tipsDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				t1, t2, err := dateParamsRange(params)
+				filter, err := v1DayFilter(stringParam(params, "t1"), stringParam(params, "t2"))
 				if err != nil {
 					return "", err
 				}
-				data, err := client.Get(ctx, "/tips", url.Values{
-					"dateType": {"d"}, "t1": {t1}, "t2": {t2},
+				doc, err := fetchV1List(ctx, client, v1Prefix+"/tips", url.Values{
+					"filter[createdAt]":     {filter},
+					"fields[tip]":           {"amount,createdAt,canceled,paymentMethod,sale"},
+					"fields[paymentMethod]": {"name"},
+					"include":               {"paymentMethod"},
 				})
 				if err != nil {
 					return "", err
 				}
-				tips, err := decodeObjects(data)
-				if err != nil {
-					return "", err
-				}
-				paymentTypes := cat.namesOrNil(ctx, kindPaymentTypes)
+				tips := v1Objects(doc, map[string]string{"paymentMethodId": "paymentTypeId"})
+				sortByID(tips)
+				paymentTypes := v1Names(doc, "PaymentMethod")
 				out := make([]map[string]any, len(tips))
 				for i, tip := range tips {
 					out[i] = leanTip(tip, paymentTypes)
@@ -47,31 +51,45 @@ func tipsDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				t1, t2, err := dateParamsRange(params)
+				filter, err := v1DayFilter(stringParam(params, "t1"), stringParam(params, "t2"))
 				if err != nil {
 					return "", err
 				}
-				data, err := client.Get(ctx, "/tips_summary", url.Values{
-					"dateType": {"d"}, "t1": {t1}, "t2": {t2},
-				})
-				if err != nil {
-					return "", err
-				}
-				return string(data), nil
+				return tipsSummary(ctx, client, filter)
 			},
 		},
 	}
 }
 
-// leanTip keeps id, amount, createdAt and canceled (only when set), resolves
-// the payment type name and replaces the embedded sale with its id.
-func leanTip(tip map[string]any, paymentTypes map[string]string) map[string]any {
-	out := pick(tip, "id", "amount", "createdAt", "canceled")
-	setName(out, "paymentType", tip["paymentTypeId"], paymentTypes, "paymentTypeId")
-	if id := nestedID(tip, "sale"); id != nil {
-		out["saleId"] = id
-	} else if id := tip["saleId"]; id != nil {
-		out["saleId"] = id
+// tipsSummary asks FUDO for the number and the total of the tips. The route is
+// a POST, but it only computes: it creates nothing.
+func tipsSummary(ctx context.Context, client fudo.FudoClient, filter string) (string, error) {
+	data, err := client.Post(ctx, v1Prefix+"/tips/summaries", map[string]any{
+		"data": map[string]any{
+			"type":       "TipsSummary",
+			"attributes": map[string]any{"filter": map[string]any{"createdAt": filter}},
+		},
+	})
+	if err != nil {
+		return "", err
 	}
+	var doc struct {
+		Data jsonAPIResource `json:"data"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return "", fmt.Errorf("parse the tips summary: %w", err)
+	}
+	count, total := doc.Data.Attributes["count"], doc.Data.Attributes["total"]
+	if count == nil || total == nil {
+		return "", errors.New("tips summary: FUDO answered without count or total")
+	}
+	return compactJSON(map[string]any{"tipsCount": count, "total": total})
+}
+
+// leanTip keeps id, amount, createdAt and canceled (only when set), and
+// resolves the payment type name.
+func leanTip(tip map[string]any, paymentTypes map[string]string) map[string]any {
+	out := pick(tip, "id", "amount", "createdAt", "canceled", "saleId")
+	setName(out, "paymentType", tip["paymentTypeId"], paymentTypes, "paymentTypeId")
 	return out
 }

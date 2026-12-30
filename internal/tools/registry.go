@@ -25,9 +25,9 @@ func All(client fudo.FudoClient) []Definition {
 	cat := NewCatalog(client, DefaultCatalogTTL)
 	var defs []Definition
 	defs = append(defs, salesDefs(client)...)
-	defs = append(defs, stockDefs(client, cat)...)
+	defs = append(defs, stockDefs(client)...)
 	defs = append(defs, cashDefs(client, cat)...)
-	defs = append(defs, tipsDefs(client, cat)...)
+	defs = append(defs, tipsDefs(client)...)
 	defs = append(defs, expensesDefs(client)...)
 	defs = append(defs, referentialDefs(client, cat)...)
 	return defs

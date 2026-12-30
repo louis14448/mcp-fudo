@@ -1,0 +1,1 @@
+{"data":[{"type":"CashRegister","id":"1","attributes":{"active":true,"isDefault":true,"name":"Caja demo"}},{"type":"CashRegister","id":"3","attributes":{"active":true,"isDefault":false,"name":"Terraza demo"}}],"links":{"self":"https://example.test/cash-registers","next":null}}
