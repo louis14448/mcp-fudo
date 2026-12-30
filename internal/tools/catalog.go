@@ -47,7 +47,11 @@ var catalogSources = map[string]catalogSource{
 	kindKitchens:             {path: v1Prefix + "/kitchens"},
 	// Without fields[...] these two routes answer with ids or names only.
 	kindCashRegisters: {path: v1Prefix + "/cash-registers", params: url.Values{"fields[cashRegister]": {"name,active,isDefault"}}},
-	kindProviders:     {path: v1Prefix + "/providers", params: url.Values{"fields[provider]": {"name,active,comment,email,phone,address,fiscalNumber"}}},
+	kindProviders: {
+		path:   v1Prefix + "/providers",
+		params: url.Values{"fields[provider]": {"name,active,comment,email,phone,address,fiscalNumber,providerHouseAccountBalance"}},
+		rename: map[string]string{"providerHouseAccountBalance": "currentAccountBalance"},
+	},
 }
 
 // Catalog is an in-memory, TTL-based cache of FUDO referential endpoints.

@@ -162,8 +162,21 @@ func leanCashCount(c map[string]any, registers, paymentTypes map[string]string) 
 	setName(out, "cashRegister", c["cashRegisterId"], registers, "cashRegisterId")
 	for _, key := range []string{"leftoverDetail", "incomeDetail"} {
 		if detail, ok := c[key].(map[string]any); ok {
-			out[key] = byPaymentTypeName(detail, paymentTypes)
+			out[key] = byPaymentTypeName(usedDetails(detail), paymentTypes)
 		}
+	}
+	return out
+}
+
+// usedDetails drops the payment types whose amounts are all null: FUDO lists
+// every payment type in incomeDetail, used or not.
+func usedDetails(detail map[string]any) map[string]any {
+	out := make(map[string]any, len(detail))
+	for id, v := range detail {
+		if amounts, ok := dropNulls(v).(map[string]any); ok && len(amounts) == 0 {
+			continue
+		}
+		out[id] = v
 	}
 	return out
 }

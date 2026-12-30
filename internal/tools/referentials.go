@@ -22,7 +22,7 @@ type leanSpec struct {
 var leanSpecs = map[string]leanSpec{
 	kindProducts:             {fields: []string{"id", "name", "price", "active"}, categoryIDField: "productCategoryId", categoryKind: kindProductCategories},
 	kindIngredients:          {fields: []string{"id", "name", "cost", "stock"}, categoryIDField: "ingredientCategoryId", categoryKind: kindIngredientCategories},
-	kindProviders:            {fields: []string{"id", "name", "active", "comment"}},
+	kindProviders:            {fields: []string{"id", "name", "active", "comment", "currentAccountBalance"}},
 	kindPaymentTypes:         {fields: []string{"id", "name", "active"}},
 	kindProductCategories:    {fields: []string{"id", "name", "parentId"}},
 	kindIngredientCategories: {fields: []string{"id", "name"}},
@@ -43,7 +43,7 @@ func referentialDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 	entries := []entry{
 		{"get_products", "Produits (actifs et inactifs) : id, nom, catégorie, prix, actif.", kindProducts, "", nil},
 		{"get_ingredients", "Ingrédients : id, nom, catégorie, coût, stock.", kindIngredients, "", nil},
-		{"get_providers", "Fournisseurs : id, nom, actif, commentaire. FUDO ne donne plus le solde du compte courant.", kindProviders, "", nil},
+		{"get_providers", "Fournisseurs : id, nom, actif, commentaire, solde compte courant.", kindProviders, "", nil},
 		{"get_payment_types", "Types de paiement (espèces, carte, Rappi, UberEats…) : id, nom, actif.", kindPaymentTypes, "", nil},
 		{"get_product_categories", "Catégories et sous-catégories de produits : id, nom, parentId.", kindProductCategories, "", nil},
 		{"get_ingredient_categories", "Catégories d'ingrédients (PROTEINAS, SALSA, EMBALAJE…).", kindIngredientCategories, "", nil},

@@ -67,7 +67,7 @@ func TestReferentialTools_leanOutput(t *testing.T) {
 	cases := map[string]string{
 		"get_products":              `[{"active":true,"category":"JUGOS DEMO","id":326,"name":"PISCO ALTO","price":4200}]`,
 		"get_ingredients":           `[{"category":"ENVASES DEMO","cost":12.5,"id":220,"name":"Caja demo","stock":4000}]`,
-		"get_providers":             `[{"active":false,"id":2,"name":"OTRO PROVEEDOR DEMO"},{"active":true,"comment":"entrega los lunes","id":5,"name":"PROVEEDOR DEMO"}]`,
+		"get_providers":             `[{"active":false,"currentAccountBalance":0,"id":2,"name":"OTRO PROVEEDOR DEMO"},{"active":true,"comment":"entrega los lunes","currentAccountBalance":250,"id":5,"name":"PROVEEDOR DEMO"}]`,
 		"get_payment_types":         `[{"active":true,"id":1,"name":"Efectivo demo"},{"active":true,"id":4,"name":"Tarjeta demo"},{"active":false,"id":9,"name":"Vale demo"}]`,
 		"get_rooms":                 `[{"active":true,"id":1,"name":"Principal"},{"active":true,"id":3,"name":"Servicio"}]`,
 		"get_cash_registers":        `[{"active":true,"id":1,"name":"Caja demo"},{"active":true,"id":3,"name":"Terraza demo"}]`,
