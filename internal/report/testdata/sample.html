@@ -1,0 +1,207 @@
+
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ventes</title>
+<style>
+@page { size: A4; margin: 16mm 15mm; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #f9f9f9; color: #191919; font: 15px/1.5 system-ui, "Segoe UI", "Noto Sans", "Liberation Sans", sans-serif; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+main { max-width: 820px; margin: 24px auto; padding: 36px 44px; background: #fff; overflow-wrap: break-word; }
+h1 { margin: 0 0 4px; font-size: 26px; line-height: 1.25; text-wrap: balance; }
+h2 { margin: 0 0 10px; font-size: 17px; line-height: 1.35; break-after: avoid; }
+h2 small { font-size: 13px; font-weight: 400; color: #666; }
+p { margin: 0 0 10px; white-space: pre-line; }
+ul { margin: 0 0 10px; padding-left: 20px; }
+.period { margin: 0; color: #666; }
+.question { margin: 14px 0 0; color: #666; font-size: 14px; }
+.summary { margin: 18px 0 0; font-size: 17px; }
+header { border-bottom: 1px solid #c2c2c2; padding-bottom: 18px; }
+section { margin-top: 28px; break-inside: avoid; }
+section.long { break-inside: auto; }
+.partial { margin: 16px 0 0; padding: 10px 14px; border: 1px solid #c2c2c2; border-left: 4px solid #f2a600; }
+.problem { padding: 10px 14px; border: 1px dashed #c2c2c2; color: #666; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 0; }
+.kpis div { padding: 12px 14px; border: 1px solid #e7e7e7; border-radius: 6px; break-inside: avoid; }
+.kpis dt { color: #666; font-size: 13px; }
+.kpis dd { margin: 0; }
+.kpis .figure { font-size: 19px; font-weight: 600; line-height: 1.35; }
+.kpis .ref { color: #666; font-size: 13px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.small { margin-top: 12px; font-size: 12px; }
+th, td { padding: 5px 8px; border-bottom: 1px solid #e7e7e7; text-align: left; vertical-align: top; }
+thead { display: table-header-group; }
+tfoot { display: table-row-group; }
+th { border-bottom-color: #c2c2c2; color: #666; font-weight: 600; }
+tr { break-inside: avoid; }
+tfoot td { border-top: 1px solid #c2c2c2; border-bottom: 0; font-weight: 600; }
+.n { text-align: right; font-variant-numeric: tabular-nums; }
+td.n { white-space: nowrap; }
+svg { display: block; width: 100%; height: auto; }
+svg text { font-size: 11px; fill: #666; }
+svg text.value { fill: #191919; }
+.grid { stroke: #e7e7e7; } .axis { stroke: #c2c2c2; }
+.line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.dot { stroke: #fff; stroke-width: 2; }
+.f1 { fill: #257de0; } .f2 { fill: #f47230; } .f3 { fill: #00b894; } .f4 { fill: #f2a600; } .f5 { fill: #ee7fac; } .f6 { fill: #008a17; }
+.l1 { stroke: #257de0; } .l2 { stroke: #f47230; } .l3 { stroke: #00b894; } .l4 { stroke: #f2a600; } .l5 { stroke: #ee7fac; } .l6 { stroke: #008a17; }
+.b1 { background: #257de0; } .b2 { background: #f47230; } .b3 { background: #00b894; } .b4 { background: #f2a600; } .b5 { background: #ee7fac; } .b6 { background: #008a17; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 8px; padding: 0; list-style: none; color: #666; font-size: 13px; }
+.swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; }
+footer { margin-top: 32px; padding-top: 12px; border-top: 1px solid #c2c2c2; color: #666; font-size: 12px; }
+footer p { margin: 0 0 2px; }
+@media (max-width: 600px) { main { margin: 0; padding: 20px 16px; } section { overflow-x: auto; } }
+@media print { body { background: #fff; } main { max-width: none; margin: 0; padding: 0; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Ventes</h1>
+<p class="period">du 1er janvier au 30 juin 2026</p>
+<p class="question">Question : Q ?</p>
+
+<p class="summary">Résumé.</p>
+</header>
+
+<section class="long">
+<h2>Contexte</h2>
+
+<p>Un paragraphe.</p>
+<ul><li>un</li><li>deux</li></ul>
+
+
+
+</section>
+
+<section>
+
+
+
+
+<dl class="kpis"><div><dt>Chiffre d&#39;affaires</dt><dd class="figure">4 500 000 CLP</dd><dd class="ref">&#43;12,5 % par rapport à 2025 (4 000 000 CLP)</dd></div><div><dt>Tickets</dt><dd class="figure">1 234 tickets</dd></div><div><dt>Nouveau</dt><dd class="figure">5</dd><dd class="ref">n/d par rapport à avant (0)</dd></div></dl>
+
+
+</section>
+
+<section>
+<h2>Par produit</h2>
+
+
+
+
+
+
+<table>
+<thead><tr><th>Produit</th><th class="n">2026 (CLP)</th><th class="n">2025 (CLP)</th><th class="n">Prix moyen (CLP)</th><th class="n">Part (%)</th><th class="n">Écart (CLP)</th><th class="n">Évolution (%)</th></tr></thead>
+<tbody><tr><td>Tacos XL</td><td class="n">3 000 000</td><td class="n">2 000 000</td><td class="n">8 500</td><td class="n">75,0 %</td><td class="n">1 000 000</td><td class="n">&#43;50,0 %</td></tr>
+<tr><td>Tacos M</td><td class="n">1 000 000</td><td class="n">0</td><td class="n">6 500</td><td class="n">25,0 %</td><td class="n">1 000 000</td><td class="n">n/d</td></tr>
+<tr><td>Boissons</td><td class="n">0</td><td class="n">2 000 000</td><td class="n">n/d</td><td class="n">0,0 %</td><td class="n">−2 000 000</td><td class="n">−100,0 %</td></tr>
+</tbody>
+<tfoot><tr><td>Total</td><td class="n">4 000 000</td><td class="n">4 000 000</td><td class="n"></td><td class="n">100,0 %</td><td class="n">0</td><td class="n">0,0 %</td></tr></tfoot>
+</table>
+
+</section>
+
+<section>
+<h2>Par mois <small>(CLP)</small></h2>
+
+
+
+
+
+<svg viewBox="0 0 720 264" role="img"><line class="grid" x1="45.8" y1="238" x2="720" y2="238"/><line class="grid" x1="45.8" y1="150" x2="720" y2="150"/><line class="grid" x1="45.8" y1="106" x2="720" y2="106"/><line class="grid" x1="45.8" y1="62" x2="720" y2="62"/><line class="grid" x1="45.8" y1="18" x2="720" y2="18"/><path class="f1" d="M90.0 194.0V92.4Q90.0 88.4 94.0 88.4H110.0Q114.0 88.4 114.0 92.4V194.0Z"><title>Jan : 1 200 000 CLP</title></path><path class="f1" d="M202.4 194.0V66.0Q202.4 62.0 206.4 62.0H222.4Q226.4 62.0 226.4 66.0V194.0Z"><title>Fév : 1 500 000 CLP</title></path><path class="f1" d="M314.7 194.0V118.8Q314.7 114.8 318.7 114.8H334.7Q338.7 114.8 338.7 118.8V194.0Z"><title>Mar : 900 000 CLP</title></path><path class="f1" d="M427.1 194.0V194.0Q427.1 194.0 427.1 194.0H451.1Q451.1 194.0 451.1 194.0V194.0Z"><title>Avr : 0 CLP</title></path><path class="f1" d="M539.5 194.0V207.6Q539.5 211.6 543.5 211.6H559.5Q563.5 211.6 563.5 207.6V194.0Z"><title>Mai : −200 000 CLP</title></path><path class="f1" d="M651.8 194.0V39.6Q651.8 35.6 655.8 35.6H671.8Q675.8 35.6 675.8 39.6V194.0Z"><title>Juin : 1 800 000 CLP</title></path><line class="axis" x1="45.8" y1="194" x2="720" y2="194"/><text x="39.8" y="242" text-anchor="end">−0,5 M</text><text x="39.8" y="198" text-anchor="end">0</text><text x="39.8" y="154" text-anchor="end">0,5 M</text><text x="39.8" y="110" text-anchor="end">1 M</text><text x="39.8" y="66" text-anchor="end">1,5 M</text><text x="39.8" y="22" text-anchor="end">2 M</text><text x="101.98333333333333" y="83.4" text-anchor="middle" class="value">1 200 000</text><text x="214.35000000000002" y="57" text-anchor="middle" class="value">1 500 000</text><text x="326.7166666666667" y="109.8" text-anchor="middle" class="value">900 000</text><text x="439.08333333333337" y="189" text-anchor="middle" class="value">0</text><text x="551.45" y="224.6" text-anchor="middle" class="value">−200 000</text><text x="663.8166666666666" y="30.6" text-anchor="middle" class="value">1 800 000</text><text x="101.98333333333333" y="256" text-anchor="middle">Jan</text><text x="214.35000000000002" y="256" text-anchor="middle">Fév</text><text x="326.7166666666667" y="256" text-anchor="middle">Mar</text><text x="439.08333333333337" y="256" text-anchor="middle">Avr</text><text x="551.45" y="256" text-anchor="middle">Mai</text><text x="663.8166666666666" y="256" text-anchor="middle">Juin</text></svg>
+
+
+</section>
+
+<section>
+<h2>Produits <small>(CLP)</small></h2>
+
+
+
+
+
+<svg viewBox="0 0 720 108" role="img"><line class="grid" x1="328.47499999999997" y1="0" x2="328.47499999999997" y2="82"/><line class="grid" x1="434.75" y1="0" x2="434.75" y2="82"/><line class="grid" x1="541.025" y1="0" x2="541.025" y2="82"/><line class="grid" x1="647.3" y1="0" x2="647.3" y2="82"/><path class="f1" d="M222.2 9.0H558.3Q562.3 9.0 562.3 13.0V21.0Q562.3 25.0 558.3 25.0H222.2Z"><title>Tacos XL poulet curry : 3 200 000 CLP</title></path><path class="f1" d="M222.2 35.0H377.6Q381.6 35.0 381.6 39.0V47.0Q381.6 51.0 377.6 51.0H222.2Z"><title>Tacos M bœuf : 1 500 000 CLP</title></path><path class="f1" d="M222.2 61.0H244.8Q248.8 61.0 248.8 65.0V73.0Q248.8 77.0 244.8 77.0H222.2Z"><title>Menu enfant avec une très longue description du produit : 250 000 CLP</title></path><line class="axis" x1="222.2" y1="0" x2="222.2" y2="82"/><text x="222.2" y="100" text-anchor="middle">0</text><text x="328.47499999999997" y="100" text-anchor="middle">1 M</text><text x="434.75" y="100" text-anchor="middle">2 M</text><text x="541.025" y="100" text-anchor="middle">3 M</text><text x="647.3" y="100" text-anchor="middle">4 M</text><text x="0" y="21" text-anchor="start">Tacos XL poulet curry</text><text x="567.28" y="21" text-anchor="start" class="value">3 200 000</text><text x="0" y="47" text-anchor="start">Tacos M bœuf</text><text x="386.61249999999995" y="47" text-anchor="start" class="value">1 500 000</text><text x="0" y="73" text-anchor="start">Menu enfant avec une très longue …</text><text x="253.76874999999998" y="73" text-anchor="start" class="value">250 000</text></svg>
+
+
+<table class="small">
+<thead><tr><th></th><th class="n">x</th></tr></thead>
+<tbody><tr><td>Tacos XL poulet curry</td><td class="n">3 200 000</td></tr>
+<tr><td>Tacos M bœuf</td><td class="n">1 500 000</td></tr>
+<tr><td>Menu enfant avec une très longue description du produit</td><td class="n">250 000</td></tr>
+</tbody>
+
+</table>
+
+</section>
+
+<section>
+<h2>Deux ans <small>(CLP)</small></h2>
+
+
+
+
+<ul class="legend"><li><span class="swatch b1"></span>2025</li><li><span class="swatch b2"></span>2026</li></ul>
+<svg viewBox="0 0 720 264" role="img"><line class="grid" x1="33.2" y1="164.66666666666666" x2="720" y2="164.66666666666666"/><line class="grid" x1="33.2" y1="91.33333333333333" x2="720" y2="91.33333333333333"/><line class="grid" x1="33.2" y1="18" x2="720" y2="18"/><path class="f1" d="M122.7 238.0V66.0Q122.7 62.0 126.7 62.0H142.7Q146.7 62.0 146.7 66.0V238.0Z"><title>2025, Jan : 12 000 CLP</title></path><path class="f1" d="M351.6 238.0V22.0Q351.6 18.0 355.6 18.0H371.6Q375.6 18.0 375.6 22.0V238.0Z"><title>2025, Fév : 15 000 CLP</title></path><path class="f1" d="M580.5 238.0V110.0Q580.5 106.0 584.5 106.0H600.5Q604.5 106.0 604.5 110.0V238.0Z"><title>2025, Mar : 9 000 CLP</title></path><path class="f2" d="M148.7 238.0V36.7Q148.7 32.7 152.7 32.7H168.7Q172.7 32.7 172.7 36.7V238.0Z"><title>2026, Jan : 14 000 CLP</title></path><path class="f2" d="M606.5 238.0V96.8Q606.5 92.8 610.5 92.8H626.5Q630.5 92.8 630.5 96.8V238.0Z"><title>2026, Mar : 9 900 CLP</title></path><line class="axis" x1="33.2" y1="238" x2="720" y2="238"/><text x="27.200000000000003" y="242" text-anchor="end">0</text><text x="27.200000000000003" y="168.66666666666666" text-anchor="end">5 k</text><text x="27.200000000000003" y="95.33333333333333" text-anchor="end">10 k</text><text x="27.200000000000003" y="22" text-anchor="end">15 k</text><text x="147.66666666666666" y="256" text-anchor="middle">Jan</text><text x="376.59999999999997" y="256" text-anchor="middle">Fév</text><text x="605.5333333333333" y="256" text-anchor="middle">Mar</text></svg>
+
+
+<table class="small">
+<thead><tr><th></th><th class="n">2025</th><th class="n">2026</th></tr></thead>
+<tbody><tr><td>Jan</td><td class="n">12 000</td><td class="n">14 000</td></tr>
+<tr><td>Fév</td><td class="n">15 000</td><td class="n">n/d</td></tr>
+<tr><td>Mar</td><td class="n">9 000</td><td class="n">9 900</td></tr>
+</tbody>
+
+</table>
+
+</section>
+
+<section>
+<h2>Par jour <small>(tickets)</small></h2>
+
+
+
+
+<ul class="legend"><li><span class="swatch b1"></span>midi</li><li><span class="swatch b2"></span>soir</li></ul>
+<svg viewBox="0 0 720 264" role="img"><line class="grid" x1="20.6" y1="164.66666666666666" x2="720" y2="164.66666666666666"/><line class="grid" x1="20.6" y1="91.33333333333333" x2="720" y2="91.33333333333333"/><line class="grid" x1="20.6" y1="18" x2="720" y2="18"/><line class="axis" x1="20.6" y1="238" x2="720" y2="238"/><path class="line l1" d="M55.6 201.3L125.5 194.0L195.4 205.0L265.4 186.7M405.3 164.7L475.2 157.3L545.1 172.0L615.1 175.7L685.0 146.3"><title>midi</title></path><path class="line l2" d="M55.6 128.0L125.5 120.7L195.4 131.7L265.4 113.3L335.3 124.3L405.3 91.3L475.2 84.0L545.1 98.7L615.1 102.3L685.0 73.0"><title>soir</title></path><circle class="dot f1" cx="55.57" cy="201.33333333333334" r="4"><title>midi, 1 : 10 tickets</title></circle><circle class="dot f1" cx="125.50999999999999" cy="194" r="4"><title>midi, 2 : 12 tickets</title></circle><circle class="dot f1" cx="195.45" cy="205" r="4"><title>midi, 3 : 9 tickets</title></circle><circle class="dot f1" cx="265.39" cy="186.66666666666669" r="4"><title>midi, 4 : 14 tickets</title></circle><circle class="dot f1" cx="405.27" cy="164.66666666666666" r="4"><title>midi, 6 : 20 tickets</title></circle><circle class="dot f1" cx="475.21000000000004" cy="157.33333333333331" r="4"><title>midi, 7 : 22 tickets</title></circle><circle class="dot f1" cx="545.15" cy="172" r="4"><title>midi, 8 : 18 tickets</title></circle><circle class="dot f1" cx="615.09" cy="175.66666666666666" r="4"><title>midi, 9 : 17 tickets</title></circle><circle class="dot f1" cx="685.03" cy="146.33333333333334" r="4"><title>midi, 10 : 25 tickets</title></circle><circle class="dot f2" cx="55.57" cy="128" r="4"><title>soir, 1 : 30 tickets</title></circle><circle class="dot f2" cx="125.50999999999999" cy="120.66666666666667" r="4"><title>soir, 2 : 32 tickets</title></circle><circle class="dot f2" cx="195.45" cy="131.66666666666669" r="4"><title>soir, 3 : 29 tickets</title></circle><circle class="dot f2" cx="265.39" cy="113.33333333333334" r="4"><title>soir, 4 : 34 tickets</title></circle><circle class="dot f2" cx="335.33000000000004" cy="124.33333333333333" r="4"><title>soir, 5 : 31 tickets</title></circle><circle class="dot f2" cx="405.27" cy="91.33333333333333" r="4"><title>soir, 6 : 40 tickets</title></circle><circle class="dot f2" cx="475.21000000000004" cy="84" r="4"><title>soir, 7 : 42 tickets</title></circle><circle class="dot f2" cx="545.15" cy="98.66666666666666" r="4"><title>soir, 8 : 38 tickets</title></circle><circle class="dot f2" cx="615.09" cy="102.33333333333334" r="4"><title>soir, 9 : 37 tickets</title></circle><circle class="dot f2" cx="685.03" cy="73" r="4"><title>soir, 10 : 45 tickets</title></circle><text x="14.600000000000001" y="242" text-anchor="end">0</text><text x="14.600000000000001" y="168.66666666666666" text-anchor="end">20</text><text x="14.600000000000001" y="95.33333333333333" text-anchor="end">40</text><text x="14.600000000000001" y="22" text-anchor="end">60</text><text x="55.57" y="256" text-anchor="middle">1</text><text x="125.50999999999999" y="256" text-anchor="middle">2</text><text x="195.45" y="256" text-anchor="middle">3</text><text x="265.39" y="256" text-anchor="middle">4</text><text x="335.33000000000004" y="256" text-anchor="middle">5</text><text x="405.27" y="256" text-anchor="middle">6</text><text x="475.21000000000004" y="256" text-anchor="middle">7</text><text x="545.15" y="256" text-anchor="middle">8</text><text x="615.09" y="256" text-anchor="middle">9</text><text x="685.03" y="256" text-anchor="middle">10</text></svg>
+
+
+<table class="small">
+<thead><tr><th></th><th class="n">midi</th><th class="n">soir</th></tr></thead>
+<tbody><tr><td>1</td><td class="n">10</td><td class="n">30</td></tr>
+<tr><td>2</td><td class="n">12</td><td class="n">32</td></tr>
+<tr><td>3</td><td class="n">9</td><td class="n">29</td></tr>
+<tr><td>4</td><td class="n">14</td><td class="n">34</td></tr>
+<tr><td>5</td><td class="n">n/d</td><td class="n">31</td></tr>
+<tr><td>6</td><td class="n">20</td><td class="n">40</td></tr>
+<tr><td>7</td><td class="n">22</td><td class="n">42</td></tr>
+<tr><td>8</td><td class="n">18</td><td class="n">38</td></tr>
+<tr><td>9</td><td class="n">17</td><td class="n">37</td></tr>
+<tr><td>10</td><td class="n">25</td><td class="n">45</td></tr>
+</tbody>
+
+</table>
+
+</section>
+
+<section>
+<h2>Méthode et limites</h2>
+
+
+<ul><li>Montants fictifs.</li></ul>
+
+
+
+</section>
+
+<footer>
+<p>Généré le 30/12/2026 à 14:32 · modèle sonnet (claude-sonnet-x)</p>
+<p>Appels aux données FUDO : 2, dont 1 en échec.</p>
+</footer>
+</main>
+</body>
+</html>

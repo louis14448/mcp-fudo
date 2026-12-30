@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"math"
 	"strings"
 )
 
@@ -13,37 +14,51 @@ var pageSource string
 
 var pageTemplate = template.Must(template.New("report").Parse(pageSource))
 
-type page struct {
-	Title, Period, Question, Summary string
-	PartialReason                    string
-	Sections                         []section
-	Generated, Model, CallsLine      string
+// View is a report ready to show: every figure is calculated and written as
+// text. It feeds the report file and, as JSON, the page of the app.
+type View struct {
+	Title         string    `json:"title"`
+	Period        string    `json:"period"`
+	Question      string    `json:"question"`
+	Summary       string    `json:"summary"`
+	PartialReason string    `json:"partial_reason"`
+	Sections      []section `json:"sections"`
+	Generated     string    `json:"generated"`
+	Model         string    `json:"model"`
+	CallsLine     string    `json:"calls_line"`
 }
 
-// section is one block, ready to print.
+// section is one block, ready to show.
 type section struct {
-	Heading, Unit string
-	Long          bool // may be split across pages
-	Problem       string
-	Paragraphs    []string
-	Bullets       []string
-	KPIs          []kpiView
-	Chart         *chart
-	Table         *tableView
+	Heading    string     `json:"heading"`
+	Unit       string     `json:"unit"`
+	Long       bool       `json:"-"` // may be split across pages
+	Problem    string     `json:"problem"`
+	Paragraphs []string   `json:"paragraphs"`
+	Bullets    []string   `json:"bullets"`
+	KPIs       []kpiView  `json:"kpis"`
+	Chart      *chart     `json:"-"` // the drawing of the file
+	Plot       *plot      `json:"plot"`
+	Table      *tableView `json:"table"`
 }
 
-type kpiView struct{ Label, Value, Reference string }
+type kpiView struct {
+	Label     string `json:"label"`
+	Value     string `json:"value"`
+	Reference string `json:"reference"`
+}
 
 type tableView struct {
-	Small bool
-	Head  []cellView
-	Rows  [][]cellView
-	Total []cellView
+	Small bool         `json:"-"`
+	Head  []cellView   `json:"head"`
+	Rows  [][]cellView `json:"rows"`
+	Total []cellView   `json:"total"`
 }
 
 type cellView struct {
-	Text   string
-	Number bool
+	Text   string   `json:"text"`
+	Number bool     `json:"number"`
+	Value  *float64 `json:"value"` // to sort the rows, nil when unknown
 }
 
 // longTable is the number of rows above which a table may be split.
@@ -55,7 +70,12 @@ const longKPIs = 6
 // WriteHTML writes the standalone page of a run. content is nil when the run
 // ended without an answer: the page then lists the calls and no figure.
 func WriteHTML(w io.Writer, t Trace, content *Content) error {
-	p := page{
+	return pageTemplate.Execute(w, NewView(t, content))
+}
+
+// NewView prepares a run to be shown. content is nil as in WriteHTML.
+func NewView(t Trace, content *Content) View {
+	p := View{
 		Title:         t.Title,
 		Question:      t.Question,
 		PartialReason: t.PartialReason,
@@ -74,7 +94,7 @@ func WriteHTML(w io.Writer, t Trace, content *Content) error {
 			p.Sections = append(p.Sections, section{Heading: "Méthode et limites", Bullets: content.Notes})
 		}
 	}
-	return pageTemplate.Execute(w, p)
+	return p
 }
 
 func modelText(t Trace) string {
@@ -141,8 +161,9 @@ func viewBlock(b Block) section {
 		s.Unit = b.Unit
 		c := drawChart(b)
 		s.Chart = &c
+		s.Plot = newPlot(b)
 		if !c.Labelled || c.NamesCut { // values or names are missing
-			s.Table = chartTable(b)
+			s.Table = s.Plot.Table
 			s.Long = len(b.Labels) > longTable
 		}
 	}
@@ -169,11 +190,7 @@ func viewKPI(k KPI) kpiView {
 func chartTable(b Block) *tableView {
 	t := &tableView{Small: true, Head: []cellView{{}}}
 	for _, s := range b.Series {
-		name := s.Name
-		if name == "" {
-			name = b.Heading
-		}
-		t.Head = append(t.Head, cellView{Text: name, Number: true})
+		t.Head = append(t.Head, cellView{Text: seriesName(b, s), Number: true})
 	}
 	for i, l := range b.Labels {
 		row := []cellView{{Text: l}}
@@ -185,11 +202,26 @@ func chartTable(b Block) *tableView {
 	return t
 }
 
+func seriesName(b Block, s Series) string {
+	if s.Name == "" {
+		return b.Heading
+	}
+	return s.Name
+}
+
 func numberCell(v *float64, unit string) cellView {
 	if v == nil {
 		return cellView{Text: unknown, Number: true}
 	}
-	return cellView{Text: formatNumber(*v, unit), Number: true}
+	return cellView{Text: formatNumber(*v, unit), Number: true, Value: finite(v)}
+}
+
+// finite drops a value too large for a JSON number.
+func finite(v *float64) *float64 {
+	if v == nil || math.IsInf(*v, 0) || math.IsNaN(*v) {
+		return nil
+	}
+	return v
 }
 
 func viewTable(b Block) *tableView {
@@ -223,11 +255,11 @@ func viewTable(b Block) *tableView {
 		case d.Kind == KindDifference:
 			return numberCell(v, b.Columns[d.Column].Unit)
 		case d.Kind == KindChange:
-			return cellView{Text: formatChange(v), Number: true}
+			return cellView{Text: formatChange(v), Number: true, Value: finite(v)}
 		case v == nil:
 			return cellView{Text: unknown, Number: true}
 		}
-		return cellView{Text: groupDigits(*v, 1) + noBreak + "%", Number: true}
+		return cellView{Text: groupDigits(*v, 1) + noBreak + "%", Number: true, Value: finite(v)}
 	}
 
 	for _, row := range b.Rows {

@@ -1,0 +1,94 @@
+
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ventes</title>
+<style>
+@page { size: A4; margin: 16mm 15mm; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #f9f9f9; color: #191919; font: 15px/1.5 system-ui, "Segoe UI", "Noto Sans", "Liberation Sans", sans-serif; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+main { max-width: 820px; margin: 24px auto; padding: 36px 44px; background: #fff; overflow-wrap: break-word; }
+h1 { margin: 0 0 4px; font-size: 26px; line-height: 1.25; text-wrap: balance; }
+h2 { margin: 0 0 10px; font-size: 17px; line-height: 1.35; break-after: avoid; }
+h2 small { font-size: 13px; font-weight: 400; color: #666; }
+p { margin: 0 0 10px; white-space: pre-line; }
+ul { margin: 0 0 10px; padding-left: 20px; }
+.period { margin: 0; color: #666; }
+.question { margin: 14px 0 0; color: #666; font-size: 14px; }
+.summary { margin: 18px 0 0; font-size: 17px; }
+header { border-bottom: 1px solid #c2c2c2; padding-bottom: 18px; }
+section { margin-top: 28px; break-inside: avoid; }
+section.long { break-inside: auto; }
+.partial { margin: 16px 0 0; padding: 10px 14px; border: 1px solid #c2c2c2; border-left: 4px solid #f2a600; }
+.problem { padding: 10px 14px; border: 1px dashed #c2c2c2; color: #666; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 0; }
+.kpis div { padding: 12px 14px; border: 1px solid #e7e7e7; border-radius: 6px; break-inside: avoid; }
+.kpis dt { color: #666; font-size: 13px; }
+.kpis dd { margin: 0; }
+.kpis .figure { font-size: 19px; font-weight: 600; line-height: 1.35; }
+.kpis .ref { color: #666; font-size: 13px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.small { margin-top: 12px; font-size: 12px; }
+th, td { padding: 5px 8px; border-bottom: 1px solid #e7e7e7; text-align: left; vertical-align: top; }
+thead { display: table-header-group; }
+tfoot { display: table-row-group; }
+th { border-bottom-color: #c2c2c2; color: #666; font-weight: 600; }
+tr { break-inside: avoid; }
+tfoot td { border-top: 1px solid #c2c2c2; border-bottom: 0; font-weight: 600; }
+.n { text-align: right; font-variant-numeric: tabular-nums; }
+td.n { white-space: nowrap; }
+svg { display: block; width: 100%; height: auto; }
+svg text { font-size: 11px; fill: #666; }
+svg text.value { fill: #191919; }
+.grid { stroke: #e7e7e7; } .axis { stroke: #c2c2c2; }
+.line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.dot { stroke: #fff; stroke-width: 2; }
+.f1 { fill: #257de0; } .f2 { fill: #f47230; } .f3 { fill: #00b894; } .f4 { fill: #f2a600; } .f5 { fill: #ee7fac; } .f6 { fill: #008a17; }
+.l1 { stroke: #257de0; } .l2 { stroke: #f47230; } .l3 { stroke: #00b894; } .l4 { stroke: #f2a600; } .l5 { stroke: #ee7fac; } .l6 { stroke: #008a17; }
+.b1 { background: #257de0; } .b2 { background: #f47230; } .b3 { background: #00b894; } .b4 { background: #f2a600; } .b5 { background: #ee7fac; } .b6 { background: #008a17; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 8px; padding: 0; list-style: none; color: #666; font-size: 13px; }
+.swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; }
+footer { margin-top: 32px; padding-top: 12px; border-top: 1px solid #c2c2c2; color: #666; font-size: 12px; }
+footer p { margin: 0 0 2px; }
+@media (max-width: 600px) { main { margin: 0; padding: 20px 16px; } section { overflow-x: auto; } }
+@media print { body { background: #fff; } main { max-width: none; margin: 0; padding: 0; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Ventes</h1>
+
+<p class="question">Question : Q ?</p>
+<p class="partial"><strong>Rapport partiel.</strong> Limite de temps atteinte.</p>
+
+</header>
+
+<section>
+<h2>Appels effectués</h2>
+
+<p>Le rapport n&#39;a pas pu être rédigé. Il ne contient aucun chiffre.</p>
+
+
+
+
+<table>
+<thead><tr><th>Outil</th><th>Paramètres</th><th>Résultat</th></tr></thead>
+<tbody><tr><td>get_sales</td><td>t1=a t2=b</td><td>reçu</td></tr>
+<tr><td>get_sales</td><td></td><td>échec</td></tr>
+</tbody>
+
+</table>
+
+</section>
+
+<footer>
+<p>Généré le 30/12/2026 à 14:32 · modèle sonnet (claude-sonnet-x) · partiel</p>
+<p>Appels aux données FUDO : 2, dont 1 en échec.</p>
+</footer>
+</main>
+</body>
+</html>
