@@ -51,7 +51,7 @@ type initEvent struct {
 type rateLimitEvent struct {
 	Info struct {
 		Status         string `json:"status"`
-		IsUsingOverage bool   `json:"isUsingOverage"`
+		IsUsingOverage *bool  `json:"isUsingOverage"`
 	} `json:"rate_limit_info"`
 }
 
@@ -132,10 +132,10 @@ func (s *stream) line(data []byte) *halt {
 		return s.init(e)
 	case "rate_limit_event":
 		var e rateLimitEvent
-		if json.Unmarshal(data, &e) != nil {
+		if json.Unmarshal(data, &e) != nil || e.Info.IsUsingOverage == nil {
 			return unsafe(unknownFormat)
 		}
-		if e.Info.IsUsingOverage {
+		if *e.Info.IsUsingOverage {
 			return unsafe("L'abonnement Claude passe en utilisation payante supplémentaire. La question est arrêtée pour éviter une facture.")
 		}
 		if e.Info.Status == "rejected" {
@@ -158,7 +158,7 @@ func (s *stream) line(data []byte) *halt {
 	case "assistant":
 		return s.assistant(e)
 	case "user":
-		s.toolResults(e)
+		return s.toolResults(e)
 	case "result":
 		s.result(e)
 	}
@@ -229,7 +229,13 @@ func (s *stream) assistant(e event) *halt {
 	return nil
 }
 
-func (s *stream) toolResults(e event) {
+// cutPrefixes start the text that Claude Code puts in place of a result it
+// finds too large. It then also saves the whole result to disk. The size
+// limit and the annotation of the server prevent it, unless an update of
+// Claude Code changes the rule.
+var cutPrefixes = []string{"<persisted-output>", "Error: result ("}
+
+func (s *stream) toolResults(e event) *halt {
 	var blocks []contentBlock
 	_ = json.Unmarshal(e.Message.Content, &blocks)
 	for _, b := range blocks {
@@ -240,19 +246,27 @@ func (s *stream) toolResults(e event) {
 		delete(s.pending, b.ToolUseID)
 		call := &s.calls[p.index]
 		call.DurationMS = s.now().Sub(p.start).Milliseconds()
+		text := resultText(b.Content)
+		for _, prefix := range cutPrefixes {
+			if strings.HasPrefix(text, prefix) {
+				call.Error = true
+				return unsafe("Claude Code a coupé un résultat trop grand : le rapport aurait été incomplet. Pose une question sur une période plus courte.")
+			}
+		}
 		call.Error = b.IsError
 		if !b.IsError {
 			s.good++
 			continue
 		}
 		// Only an error can hold a marker: FUDO text cannot imitate it.
-		s.lastFail = resultText(b.Content)
+		s.lastFail = text
 		for _, marker := range []string{tools.MarkerCalls, tools.MarkerDeadline} {
 			if s.limit == "" && strings.Contains(s.lastFail, marker) {
 				s.limit, s.refusedTurn = marker, p.turn
 			}
 		}
 	}
+	return nil
 }
 
 // resultText reads the content of a tool result: a text or text blocks.

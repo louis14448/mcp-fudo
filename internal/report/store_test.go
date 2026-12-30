@@ -138,6 +138,18 @@ func TestStore_PDFFailureKeepsTheHTML(t *testing.T) {
 	}
 }
 
+func TestStore_FailedTraceLeavesNoFile(t *testing.T) {
+	dir := t.TempDir()
+	tr := testTrace()
+	tr.Content = []byte("{not json") // the trace cannot be encoded
+	if _, err := NewStore(dir, fakeChrome).Save(context.Background(), tr, parse(t, sample)); err == nil {
+		t.Fatal("Save must fail")
+	}
+	if got := names(t, dir); got != "" {
+		t.Errorf("files left: %s", got)
+	}
+}
+
 func TestStore_PDFWithAHelperLeftBehind(t *testing.T) {
 	s := NewStore(t.TempDir(), []string{"sh", "-c", fakeChrome[2] + "; sleep 20 & exit 0", "chrome"})
 	if e := save(t, s, testTrace()); e.PDF == "" {

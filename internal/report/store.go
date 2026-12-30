@@ -104,6 +104,9 @@ func (s *Store) Save(ctx context.Context, t Trace, content *Content) (Entry, err
 		return enc.Encode(t)
 	})
 	if err != nil {
+		// Without its trace the report would stay on disk but never be listed.
+		_ = os.Remove(html)
+		_ = os.Remove(pdf)
 		return Entry{}, err
 	}
 	return entry(base, t), nil

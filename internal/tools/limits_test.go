@@ -120,7 +120,7 @@ func TestLimit_RunningCallIsCancelledAtDeadline(t *testing.T) {
 
 func TestLimit_ResultSize(t *testing.T) {
 	defs := []Definition{{Name: "x", Handler: func(context.Context, map[string]any) (string, error) {
-		return strings.Repeat("a", 101), nil
+		return strings.Repeat("é", 101), nil
 	}}}
 	_, err := Limit(defs, Limits{MaxResultChars: 100})[0].Handler(context.Background(), nil)
 	if err == nil || !strings.Contains(err.Error(), "too large") {

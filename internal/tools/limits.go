@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // Environment variables that set the optional limits of the MCP server.
@@ -89,8 +90,8 @@ func Limit(defs []Definition, l Limits) []Definition {
 			if !l.Deadline.IsZero() && !time.Now().Before(l.Deadline) && ctx.Err() != nil {
 				return "", errDeadline
 			}
-			if err == nil && l.MaxResultChars > 0 && len(result) > l.MaxResultChars {
-				return "", fmt.Errorf("result too large (%d characters, limit %d): ask for a shorter period or use group_by", len(result), l.MaxResultChars)
+			if size := utf8.RuneCountInString(result); err == nil && l.MaxResultChars > 0 && size > l.MaxResultChars {
+				return "", fmt.Errorf("result too large (%d characters, limit %d): ask for a shorter period or use group_by", size, l.MaxResultChars)
 			}
 			return result, err
 		}

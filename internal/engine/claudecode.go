@@ -200,6 +200,7 @@ func follow(ctx context.Context, req Request, s *stream, start time.Time, cmd *e
 			t.Stop()
 		}
 	}()
+	answered := false
 	exited := make(chan error, 1)
 	end := func() {
 		ending = true
@@ -227,8 +228,9 @@ func follow(ctx context.Context, req Request, s *stream, start time.Time, cmd *e
 			}
 			if stop = s.line(line); stop != nil {
 				end()
-			} else if s.sawResult {
+			} else if s.sawResult && !answered {
 				// The answer is here: only the exit is still awaited.
+				answered = true
 				timeCap.Reset(exitGrace)
 			}
 		case waitErr = <-exited:

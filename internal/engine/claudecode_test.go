@@ -77,14 +77,25 @@ var hanging = map[string][]string{
 	"foreign-tool":  {strings.Replace(initLine, `"StructuredOutput"`, `"Bash"`, 1)},
 	"foreign-mcp":   {strings.Replace(initLine, `"name":"fudo"`, `"name":"other"`, 1)},
 	"odd-init":      {strings.Replace(initLine, `"tools":["StructuredOutput","mcp__fudo__get_sales"]`, `"tools":[{"name":"x"}]`, 1)},
+	"no-overage":    {initLine, `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}`},
+	"cut-result":    {initLine, callEvent("m1", "a"), resultEvent("a", "<persisted-output>\nOutput too large", false)},
+	"cut-result-2":  {initLine, callEvent("m1", "a"), resultEvent("a", "Error: result (110,016 characters across 1 line) exceeds", false)},
 	"no-tool-list":  {`{"type":"system","subtype":"init","apiKeySource":"none","mcp_servers":[]}`},
 	"no-mcp-list":   {`{"type":"system","subtype":"init","apiKeySource":"none","tools":[]}`},
 	"foreign-use":   {initLine, `{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"a","name":"Bash","input":{}}]}}`},
 	"odd-overage":   {initLine, `{"type":"rate_limit_event","rate_limit_info":{"status":3,"isUsingOverage":true}}`},
+	"chatty-exit":   {initLine, callEvent("m1", "a"), resultEvent("a", "{}", false), success(answerOK)}, // then never exits
 	"closes-output": {initLine},
 	"server-down":   {strings.Replace(initLine, `"connected"`, `"failed"`, 1)},
 	"insists": {initLine, callEvent("m1", "a"), resultEvent("a", tools.MarkerDeadline, true),
 		callEvent("m2", "b"), callEvent("m2", "c"), resultEvent("b", tools.MarkerDeadline, true), resultEvent("c", tools.MarkerDeadline, true), callEvent("m3", "d")},
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func fakeClaude(mode, dir string, args []string) {
@@ -108,6 +119,10 @@ func fakeClaude(mode, dir string, args []string) {
 		_ = os.WriteFile(filepath.Join(dir, "child"), []byte(strconv.Itoa(child.Process.Pid)), 0o600)
 		for _, e := range events {
 			fmt.Println(e)
+		}
+		for range 100 * btoi(mode == "chatty-exit") {
+			time.Sleep(500 * time.Millisecond)
+			fmt.Println(`{"type":"tool_progress"}`)
 		}
 		if mode == "closes-output" {
 			_ = os.Stdout.Close()
@@ -226,6 +241,9 @@ func TestRun_HaltsKillTheGroup(t *testing.T) {
 		{"server-down", Failed, "mcp-fudo-server"},
 		{"odd-init", Failed, "format inconnu"},
 		{"odd-overage", Failed, "format inconnu"},
+		{"no-overage", Failed, "format inconnu"},
+		{"cut-result", Failed, "coupé un résultat"},
+		{"cut-result-2", Failed, "coupé un résultat"},
 		{"no-tool-list", Failed, "format inconnu"},
 		{"no-mcp-list", Failed, "format inconnu"},
 		{"foreign-use", Failed, "utilise un outil non prévu"},
@@ -263,6 +281,15 @@ func TestRun_TimeCap(t *testing.T) {
 			r.childGone(t)
 		})
 	}
+}
+
+func TestRun_ChattyExitIsBounded(t *testing.T) {
+	t.Parallel()
+	r := runFake(t, context.Background(), "chatty-exit", nil)
+	if r.Status != Complete || r.took < exitGrace || r.took > exitGrace+4*time.Second {
+		t.Errorf("status %d after %s, reason %q", r.Status, r.took, r.Reason)
+	}
+	r.childGone(t)
 }
 
 func TestRun_Stop(t *testing.T) {
