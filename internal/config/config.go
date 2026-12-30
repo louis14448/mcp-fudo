@@ -10,6 +10,7 @@ type Config struct {
 	Fudo     FudoConfig  `yaml:"fudo"`
 	HTTP     HTTPConfig  `yaml:"http"`
 	Agent    AgentConfig `yaml:"agent"`
+	Web      WebConfig   `yaml:"web"`
 	LogLevel string      `yaml:"log_level"`
 }
 
@@ -37,7 +38,7 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	var cfg Config
+	cfg := Config{Web: DefaultWeb()} // an older file has no web: section
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, err
 	}
