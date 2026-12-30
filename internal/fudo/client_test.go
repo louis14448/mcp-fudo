@@ -333,3 +333,14 @@ func TestLoginURLFor(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthenticate_NeverFollowsARedirect(t *testing.T) {
+	reached := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	defer other.Close()
+	srv := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
+	defer srv.Close()
+	if _, err := New(srv.URL, "u", "p", time.Second).Get(context.Background(), "/x", nil); err == nil || reached {
+		t.Errorf("err = %v, other host reached = %v", err, reached)
+	}
+}

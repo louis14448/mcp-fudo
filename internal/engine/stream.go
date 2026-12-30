@@ -112,6 +112,8 @@ type halt struct {
 // unsafe is the halt of a failed billing or isolation check.
 func unsafe(reason string) *halt { return &halt{atOnce: true, reason: reason} }
 
+const serverDown = "Le serveur mcp-fudo-server n'a pas démarré. Vérifie config.yml."
+
 const unknownFormat = "Cette version de Claude Code envoie des informations dans un format inconnu. La question est arrêtée par sécurité."
 
 // line reads one line of output. It returns a halt when the run must end.
@@ -180,13 +182,18 @@ func (s *stream) init(e initEvent) *halt {
 			return unsafe("Claude Code propose un outil non prévu (" + t + "). La question est arrêtée par sécurité.")
 		}
 	}
+	hasServer := false
 	for _, m := range e.MCPServers {
 		if m.Name != serverName {
 			return unsafe("Claude Code a chargé un serveur MCP non prévu (" + m.Name + "). La question est arrêtée par sécurité.")
 		}
 		if m.Status != "connected" && m.Status != "pending" {
-			return &halt{reason: "Le serveur mcp-fudo-server n'a pas démarré. Vérifie config.yml."}
+			return &halt{reason: serverDown}
 		}
+		hasServer = true
+	}
+	if !hasServer {
+		return &halt{reason: serverDown}
 	}
 	return nil
 }

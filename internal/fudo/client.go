@@ -150,7 +150,10 @@ func (c *Client) authenticate(ctx context.Context) (string, error) {
 	req.Header.Set("Origin", "https://app-v2.fu.do")
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:151.0) Gecko/20100101 Firefox/151.0")
 	req.Header.Set("Accept", "application/json, text/plain, */*")
-	resp, err := c.httpClient.Do(req)
+	// A redirect could send the password to another host: never follow one.
+	login := *c.httpClient
+	login.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := login.Do(req)
 	if err != nil {
 		return "", err
 	}
