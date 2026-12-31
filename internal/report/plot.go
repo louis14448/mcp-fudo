@@ -14,6 +14,7 @@ type plotSeries struct {
 	Name   string     `json:"name"`
 	Values []*float64 `json:"values"` // nil is a missing figure
 	Texts  []string   `json:"texts"`
+	Short  []string   `json:"short"` // to write on the drawing
 }
 
 type tick struct {
@@ -40,11 +41,11 @@ func newPlot(b Block) *plot {
 	for _, s := range b.Series {
 		out := plotSeries{Name: seriesName(b, s), Values: s.Values}
 		for _, v := range s.Values {
-			text := unknown
+			text, short := unknown, unknown
 			if v != nil {
-				text = formatUnit(*v, b.Unit)
+				text, short = formatUnit(*v, b.Unit), formatShort(*v, b.Unit)
 			}
-			out.Texts = append(out.Texts, text)
+			out.Texts, out.Short = append(out.Texts, text), append(out.Short, short)
 		}
 		p.Series = append(p.Series, out)
 	}

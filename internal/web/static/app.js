@@ -1,6 +1,6 @@
 // The page: the question, the run in progress, the list and the open report.
-import { el, hideTip } from "./chart.js";
-import { renderReport } from "./report.js";
+import { el, fontReady, hideTip } from "./chart.js";
+import { fileLinks, renderReport } from "./report.js";
 
 const $ = (id) => document.getElementById(id);
 const appName = document.title;
@@ -14,6 +14,8 @@ let sending = false;
 let asked = false; // a run was accepted and its end was not seen yet
 let runs = 0; // runs seen since the page was loaded
 let missed = false; // the live events were cut: something may have ended meanwhile
+let follow = false; // the keyboard goes from the question, then hidden, to the progress
+let inProgress = false; // the keyboard was last in the progress view
 let atHome = false; // the start screen was asked for during a run
 let ready = null; // a finished report that waits for a click
 let failure = null; // {text, detail, kind} of the last run without a report
@@ -52,11 +54,17 @@ function show() {
   const name = openName();
   const view = name ? "report" : busy() && !atHome ? "progress" : "home";
   for (const id of ["home", "progress", "report"]) $(id).hidden = id !== view;
+  document.querySelector("main").dataset.view = view;
+  $("examples").hidden = view !== "home";
+  $("form").hidden = view === "progress";
+  $("question").placeholder = view === "home" ? "Écris ta question sur le restaurant" : "Nouvelle question";
   if (view !== "report") {
     shown = null;
     loading++;
     hideTip();
     $("report").replaceChildren();
+    $("files").replaceChildren();
+    $("crumb").textContent = narrow.matches ? appName : "";
     document.title = appName;
   }
   if (ready && ready.html === name) ready = null;
@@ -72,6 +80,10 @@ function show() {
     $("message-detail").textContent = failure.detail;
   }
   if (busy()) showSteps();
+  if (follow && view === "progress") {
+    follow = false;
+    $("progress").querySelector("h1").focus({ preventScroll: true });
+  }
   showNotice(view);
   markCurrent();
   tick();
@@ -108,26 +120,66 @@ $("notice-open").addEventListener("click", () => {
   }
 });
 
-$("brand").addEventListener("click", (event) => {
+function goHome(event) {
   event.preventDefault();
+  closePane();
   atHome = true;
   leaveReport();
   show();
   if (!busy()) $("question").focus();
+}
+$("brand").addEventListener("click", goHome);
+$("new").addEventListener("click", goHome);
+
+function moved() {
+  closePane();
+  show();
+}
+addEventListener("hashchange", moved);
+addEventListener("popstate", moved);
+addEventListener("focusin", (event) => { inProgress = $("progress").contains(event.target); });
+
+const toTop = () => scrollTo(0, 0);
+
+// ---- Left pane, a drawer on a narrow window
+
+const paneOpen = () => document.body.classList.contains("pane-open");
+
+function openPane() {
+  document.body.classList.add("pane-open");
+  document.querySelector("main").inert = true; // the keyboard stays in the drawer
+  $("pane-open").setAttribute("aria-expanded", "true");
+  $("pane-close").focus();
+}
+
+function closePane() {
+  if (!paneOpen()) return;
+  document.body.classList.remove("pane-open");
+  document.querySelector("main").inert = false;
+  $("pane-open").setAttribute("aria-expanded", "false");
+  $("pane-open").focus(); // the caller may move it further
+}
+
+$("pane-open").addEventListener("click", openPane);
+$("pane-close").addEventListener("click", closePane);
+$("shade").addEventListener("click", closePane);
+addEventListener("keydown", (event) => { if (event.key === "Escape") closePane(); });
+narrow.addEventListener("change", () => {
+  closePane();
+  if (!openName()) $("crumb").textContent = narrow.matches ? appName : "";
 });
 
-addEventListener("hashchange", show);
-addEventListener("popstate", show);
+// ---- Theme
 
-// toTop shows the start of the right pane, which is under the left one on a
-// narrow window.
-function toTop() {
-  if (narrow.matches) {
-    document.querySelector("main").scrollIntoView();
-  } else {
-    scrollTo(0, 0);
-  }
+function nameTheme() {
+  $("theme").querySelector("span").textContent = theme.current() === "dark" ? "Passer en clair" : "Passer en sombre";
 }
+$("theme").addEventListener("click", () => {
+  theme.toggle();
+  nameTheme();
+});
+theme.system.addEventListener("change", nameTheme);
+nameTheme();
 
 // ---- Run in progress
 
@@ -137,6 +189,7 @@ const activities = {
 };
 
 function showSteps() {
+  $("asked").textContent = state.question;
   const steps = [...state.steps];
   if (activities[state.phase]) steps.push({ title: activities[state.phase], detail: "" });
   if (!steps.length) steps.push({ title: "Démarrage de Claude", detail: "" });
@@ -174,7 +227,12 @@ const failed = (text, detail = "") => ({ text, detail, kind: "failed" });
 // ended handles the end of a run that this page followed.
 function ended() {
   asked = false;
+  // The view that holds the keyboard goes away: the keyboard goes on with the
+  // report or the question.
+  const move = follow || (inProgress && !$("progress").hidden);
+  follow = false;
   if (state.report) {
+    if (move) focusNext = true;
     say("Rapport prêt : " + state.report.title);
     if (openName()) {
       ready = state.report;
@@ -189,6 +247,10 @@ function ended() {
     say(failure.text);
   }
   atHome = false;
+  if (move && !state.report) {
+    show();
+    $("question").focus();
+  }
 }
 
 function noReport() {
@@ -252,10 +314,12 @@ $("form").addEventListener("submit", async (event) => {
   sending = true;
   failure = ready = null;
   const before = runs;
+  follow = true;
   show();
   const error = await post("/api/run", { question: $("question").value, model: $("model").value });
   sending = false;
   if (error) {
+    follow = false;
     failure = failed(error);
     say(error);
   } else {
@@ -280,8 +344,7 @@ $("stop").addEventListener("click", async () => {
   $("stop").disabled = true;
   const error = await post("/api/stop");
   if (error) {
-    $("offline").textContent = error;
-    $("offline").hidden = false;
+    showOffline(error);
     $("stop").disabled = false;
   }
 });
@@ -320,12 +383,16 @@ function listReports() {
       month = name;
       items.push(el("li", "month", name[0].toUpperCase() + name.slice(1)));
     }
-    const a = el("a", "", r.title);
+    const a = el("a");
     a.href = address(r.html);
-    const info = el("small", "", date.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" }) + " à " +
-      date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }));
-    if (r.status === "partial") info.append(el("em", "", "partiel"));
-    a.append(info);
+    const day = date.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
+    const time = " à " + date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    a.title = r.title + "\n" + day + time;
+    a.append(el("span", "title", r.title));
+    if (r.status === "partial") a.append(" ", el("em", "", "partiel"));
+    const when = el("small", "", day);
+    when.append(el("span", "unseen", time));
+    a.append(" ", when);
     const item = el("li");
     item.append(a);
     items.push(item);
@@ -357,7 +424,9 @@ let focusNext = false; // the reader opened the report: the keyboard follows
 $("reports").addEventListener("click", (event) => {
   const a = event.target.closest("a");
   const newTab = event.ctrlKey || event.metaKey || event.shiftKey;
-  if (a && !newTab && a.getAttribute("href") !== address(openName())) focusNext = true;
+  if (!a || newTab) return;
+  if (a.getAttribute("href") !== address(openName())) focusNext = true;
+  closePane();
 });
 
 async function loadReport(name) {
@@ -367,6 +436,7 @@ async function loadReport(name) {
   shown = name;
   hideTip();
   let nodes;
+  let links = [];
   let title = appName;
   try {
     const answer = await fetch("/api/reports/" + encodeURIComponent(name));
@@ -379,6 +449,9 @@ async function loadReport(name) {
       answer.headers.get("Content-Type")?.startsWith("application/json") ? await answer.json() : { error: "Ce rapport n'existe pas ou plus." };
     if (request !== loading) return;
     if (answer.ok) {
+      await fontReady;
+      if (request !== loading) return;
+      links = fileLinks(body.entry);
       const info = state?.report?.html === name ? runInfo() : "";
       nodes = renderReport(body.entry, body.report, info, say);
       infoMissing = state === null;
@@ -394,6 +467,8 @@ async function loadReport(name) {
   }
   document.title = title;
   $("report").replaceChildren(...nodes);
+  $("files").replaceChildren(...links);
+  $("crumb").textContent = nodes[0].querySelector("h1")?.textContent ?? nodes[0].textContent;
   $("report").classList.remove("opening");
   void $("report").offsetWidth; // so that the animation starts again
   $("report").classList.add("opening");
@@ -427,6 +502,13 @@ async function offlineReason() {
   }
 }
 
+// Each new try gives the same text: it is told once.
+function showOffline(text) {
+  if ($("offline").hidden || $("offline").textContent !== text) say(text);
+  $("offline").textContent = text;
+  $("offline").hidden = false;
+}
+
 // connect follows the live events. A refused EventSource never tries again on
 // its own, so this does: a tab left open works again once a new link is used.
 function connect() {
@@ -436,8 +518,7 @@ function connect() {
   events.onerror = async () => {
     events.close();
     missed = true;
-    $("offline").textContent = await offlineReason();
-    $("offline").hidden = false;
+    showOffline(await offlineReason());
     setTimeout(connect, retryDelay);
   };
 }

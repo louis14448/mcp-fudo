@@ -50,11 +50,11 @@ const sample = `{"title":"Ventes de tacos 2026","period":"du 1er janvier au 30 j
 func TestWriteHTML_Figures(t *testing.T) {
 	got := plain(render(t, testTrace(), parse(t, sample)))
 	for _, want := range []string{
-		"4 500 000 CLP", "&#43;12,5 % par rapport à 2025 (4 000 000 CLP)", // kpi sum and change
+		"4.500.000 CLP", "&#43;12,5 % par rapport à 2025 (4.000.000 CLP)", // kpi sum and change
 		"n/d par rapport à avant", // zero reference
-		`<td class="n">75,0 %</td><td class="n">1 000 000</td><td class="n">&#43;50,0 %</td>`,
-		`<td class="n">25,0 %</td><td class="n">1 000 000</td><td class="n">n/d</td>`,
-		`<td>Total</td><td class="n">4 000 000</td><td class="n">4 000 000</td><td class="n"></td><td class="n">100,0 %</td><td class="n">0</td><td class="n">0,0 %</td>`,
+		`<td class="n">75,0 %</td><td class="n">1.000.000</td><td class="n">&#43;50,0 %</td>`,
+		`<td class="n">25,0 %</td><td class="n">1.000.000</td><td class="n">n/d</td>`,
+		`<td>Total</td><td class="n">4.000.000</td><td class="n">4.000.000</td><td class="n"></td><td class="n">100,0 %</td><td class="n">0</td><td class="n">0,0 %</td>`,
 		"Appels aux données FUDO : 2, dont 1 en échec.",
 		"30/12/2026 à 14:32", "Méthode et limites", "<svg",
 	} {

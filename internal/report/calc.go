@@ -73,7 +73,7 @@ func derive(kind string, v, ref, total *float64) *float64 {
 }
 
 const (
-	thinSpace = "\u202f" // between groups of three digits
+	thousands = "."      // between groups of three digits, as in Chile
 	noBreak   = "\u00a0" // before a unit
 	minus     = "\u2212"
 )
@@ -83,7 +83,8 @@ func isCLP(unit string) bool {
 	return u == "CLP" || u == "$"
 }
 
-// formatNumber writes v the French way: 1 234,5. CLP has no decimals.
+// formatNumber writes v with dots and a decimal comma: 1.234,5. CLP has no
+// decimals.
 func formatNumber(v float64, unit string) string {
 	decimals := 2
 	switch {
@@ -104,7 +105,7 @@ func groupDigits(v float64, decimals int) string {
 	}
 	for i, r := range whole {
 		if i > 0 && (len(whole)-i)%3 == 0 {
-			b.WriteString(thinSpace)
+			b.WriteString(thousands)
 		}
 		b.WriteRune(r)
 	}
@@ -124,6 +125,23 @@ func formatUnit(v float64, unit string) string {
 		return formatNumber(v, unit)
 	}
 	return formatNumber(v, unit) + noBreak + unit
+}
+
+// formatShort writes a value on a drawing of the page, where the exact figure
+// is in the tooltip and in the table: 22,4 M from ten thousand up.
+func formatShort(v float64, unit string) string {
+	size := math.Abs(v)
+	if size < 1e4 {
+		return formatNumber(v, unit)
+	}
+	scale, suffix := 1e3, "k"
+	switch { // the limits are those of the rounded value: 1,0 M, not 1.000,0 k
+	case size >= 999.95e6:
+		scale, suffix = 1e9, "Md"
+	case size >= 999.95e3:
+		scale, suffix = 1e6, "M"
+	}
+	return groupDigits(v/scale, 1) + noBreak + suffix
 }
 
 // formatChange writes a change in % with its sign.

@@ -518,7 +518,7 @@ func TestRun_Steps(t *testing.T) {
 // text of the model into HTML.
 func TestScripts_NoHTMLInsertion(t *testing.T) {
 	a := newTestApp(t).open(t)
-	for _, name := range []string{"app.js", "report.js", "chart.js"} {
+	for _, name := range []string{"app.js", "report.js", "chart.js", "theme.js"} {
 		res, err := a.client.Get(a.url + "/static/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -535,6 +535,19 @@ func TestScripts_NoHTMLInsertion(t *testing.T) {
 				t.Errorf("%s contains %q", name, bad)
 			}
 		}
+	}
+}
+
+// The font comes from the app, with its license.
+func TestFont(t *testing.T) {
+	a := newTestApp(t).open(t)
+	for name, start := range map[string]string{"inter.woff2": "wOF2", "inter-license.txt": "Copyright"} {
+		if code, body := a.do(t, "GET", "/static/"+name, "", nil); code != 200 || !strings.HasPrefix(body, start) {
+			t.Errorf("%s = %d %.20q", name, code, body)
+		}
+	}
+	if !strings.Contains(appPolicy, "font-src 'self';") {
+		t.Errorf("policy = %s", appPolicy)
 	}
 }
 

@@ -6,6 +6,14 @@ const top = 20;
 const bottom = 30;
 const rowsBelow = 520; // px, columns are too narrow under it
 
+// Texts are measured to be placed: the font must be there first.
+let fontLoaded = false;
+const font = document.fonts.load("13px Inter").catch(() => {}).then(() => { fontLoaded = true; });
+export const fontReady = Promise.race([
+  font,
+  new Promise((done) => setTimeout(done, 1000)), // a slow font must not hold a report
+]);
+
 export function el(tag, className, text) {
   const e = document.createElement(tag);
   if (className) e.className = className;
@@ -98,7 +106,10 @@ export function chart(plot, heading, say) {
     select(Math.max(0, Math.min(plot.labels.length - 1, current + move)));
     const [x, y] = drawing.point(current);
     let corner = drawing.svg.getBoundingClientRect();
-    if (corner.top + y < 60 || corner.top + y > innerHeight - 60) {
+    // The top bar and the question cover the ends of the window.
+    const from = document.getElementById("top").getBoundingClientRect().bottom + 8;
+    const to = Math.min(innerHeight - 60, document.getElementById("form").getBoundingClientRect().top - 24);
+    if (corner.top + y < from || corner.top + y > to) {
       keepUntil = performance.now() + 200;
       scrollBy(0, corner.top + y - innerHeight / 2);
       corner = drawing.svg.getBoundingClientRect();
@@ -108,16 +119,20 @@ export function chart(plot, heading, say) {
   });
 
   let width = 0;
-  new ResizeObserver(() => {
-    const now = Math.floor(area.clientWidth);
-    if (now === 0 || now === width) return;
-    width = now;
+  const draw = () => {
     hideTip();
     current = -1;
     const rows = plot.kind === "rows" || (plot.kind === "columns" && width < rowsBelow);
     drawing = rows ? drawRows(plot, width) : drawUpright(plot, width);
     area.replaceChildren(drawing.svg);
+  };
+  new ResizeObserver(() => {
+    const now = Math.floor(area.clientWidth);
+    if (now === 0 || now === width) return;
+    width = now;
+    draw();
   }).observe(area);
+  if (!fontLoaded) font.then(() => { if (width) draw(); });
   return box;
 }
 
@@ -128,7 +143,7 @@ function scale(ticks, from, to) {
 }
 
 // A single series has its values written on it when they fit.
-const written = (plot) => (plot.series.length === 1 && plot.labels.length <= 14 ? plot.table.rows.map((row) => row[1].text) : []);
+const written = (plot) => (plot.series.length === 1 && plot.labels.length <= 14 ? plot.series[0].short : []);
 
 // drawUpright draws lines and columns.
 function drawUpright(plot, width) {

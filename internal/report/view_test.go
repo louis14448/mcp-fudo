@@ -58,7 +58,7 @@ func TestView_SameFiguresAsTheFile(t *testing.T) {
 	check = func(key string, v any) {
 		switch v := v.(type) {
 		case string:
-			if key == "kind" || v == "" {
+			if key == "kind" || key == "short" || v == "" { // short: a drawing of the page only
 				return
 			}
 			seen++
@@ -116,15 +116,18 @@ func TestView_Plot(t *testing.T) {
 		kinds = append(kinds, p.Kind)
 		lo, hi := p.Ticks[0].Value, p.Ticks[len(p.Ticks)-1].Value
 		for si, series := range p.Series {
-			if len(series.Values) != len(p.Labels) || len(series.Texts) != len(p.Labels) || len(p.Table.Rows) != len(p.Labels) {
+			if len(series.Values) != len(p.Labels) || len(series.Texts) != len(p.Labels) || len(series.Short) != len(p.Labels) || len(p.Table.Rows) != len(p.Labels) {
 				t.Fatalf("%s: lengths differ", s.Heading)
 			}
 			for i, value := range series.Values {
 				if value == nil {
-					if series.Texts[i] != unknown || p.Table.Rows[i][si+1].Text != unknown {
+					if series.Texts[i] != unknown || series.Short[i] != unknown || p.Table.Rows[i][si+1].Text != unknown {
 						t.Errorf("%s: missing value written %q", s.Heading, series.Texts[i])
 					}
 					continue
+				}
+				if series.Short[i] != formatShort(*value, s.Unit) {
+					t.Errorf("%s: %v written %q", s.Heading, *value, series.Short[i])
 				}
 				if *value < lo || *value > hi {
 					t.Errorf("%s: %v is outside the axis %v to %v", s.Heading, *value, lo, hi)

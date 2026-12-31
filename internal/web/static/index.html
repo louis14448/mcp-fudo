@@ -5,55 +5,57 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FUDO Rapports</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/inter.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/app.css">
 <script type="module" src="/static/app.js"></script>
 </head>
 <body data-remedy="{{.Remedy}}">
-<aside>
-<a id="brand" href="/">FUDO Rapports</a>
+<p id="announce" class="unseen" role="status"></p>
 
-<form id="form">
-  <label for="question">Ta question</label>
-  <textarea id="question" rows="3" maxlength="{{.MaxQuestion}}" required autofocus></textarea>
-  <div class="actions">
-    <select id="model" aria-label="Modèle">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-    <button id="run" type="submit">Lancer</button>
-  </div>
-</form>
-
-<p id="offline" class="notice" role="status" hidden></p>
-<div id="notice" class="notice" hidden>
-  <p><span id="notice-text"></span> <span id="notice-clock"></span></p>
-  <button id="notice-open" type="button"></button>
+<aside id="pane">
+<div class="pane-head">
+  <a id="brand" href="/">FUDO Rapports</a>
+  <button id="new" class="icon" type="button" aria-label="Nouvelle question"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M15 9.5V14a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 14V4.5A1.5 1.5 0 0 1 4 3h4.5M14 2.5 8 8.5V11h2.5l6-6z"/></svg></button>
+  <button id="pane-close" class="icon" type="button" aria-label="Fermer la liste"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 4 10 10M14 4 4 14"/></svg></button>
 </div>
-
 <nav aria-label="Rapports">
-  <input id="search" type="search" placeholder="Chercher un rapport" aria-label="Chercher un rapport" autocomplete="off">
+  <div class="find">
+    <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M13 8A5 5 0 1 1 3 8a5 5 0 0 1 10 0zM12 12l3.5 3.5"/></svg>
+    <input id="search" type="search" placeholder="Chercher un rapport" aria-label="Chercher un rapport" autocomplete="off">
+  </div>
   <ul id="reports"></ul>
   <p id="empty" hidden></p>
 </nav>
+<button id="theme" type="button"><svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.5"/><path class="half" d="M9 2.5v13a6.5 6.5 0 0 0 0-13z"/></svg><span></span></button>
 </aside>
+<div id="shade"></div>
 
-<main>
-<p id="announce" class="unseen" role="status"></p>
+<main data-view="home">
+<div id="top">
+  <div class="bar">
+    <button id="pane-open" class="icon" type="button" aria-label="Rapports" aria-controls="pane" aria-expanded="false"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h12"/></svg></button>
+    <span id="crumb" aria-hidden="true"></span>
+    <span id="files"></span>
+  </div>
+  <p id="offline" class="notice" hidden></p>
+  <div id="notice" class="notice" hidden>
+    <p><span id="notice-text"></span> <span id="notice-clock"></span></p>
+    <button id="notice-open" type="button"></button>
+  </div>
+</div>
 
 <section id="home">
   <div id="message" hidden>
     <p id="message-text"></p>
     <p id="message-detail"></p>
   </div>
-  <h1>Que veux-tu savoir ?</h1>
-  <p>Écris ta question, ou pars d'un exemple.</p>
-  <ul id="examples">
-    <li><button type="button">Ventes de tacos XL par mois sur les 12 derniers mois</button></li>
-    <li><button type="button">Les 10 produits les plus vendus le mois dernier</button></li>
-    <li><button type="button">Chiffre d'affaires par semaine depuis 3 mois</button></li>
-    <li><button type="button">Quels jours de la semaine vend-on le plus ?</button></li>
-  </ul>
+  <h1>Que veux-tu savoir&nbsp;?</h1>
 </section>
 
 <section id="progress" hidden>
-  <h1>Rapport en préparation</h1>
+  <h1 tabindex="-1">Rapport en préparation</h1>
+  <p id="asked"></p>
   <ol id="steps"></ol>
   <div class="foot">
     <p id="counters"></p>
@@ -62,6 +64,22 @@
 </section>
 
 <article id="report" hidden></article>
+
+<form id="form">
+  <label for="question" class="unseen">Ta question</label>
+  <textarea id="question" rows="1" maxlength="{{.MaxQuestion}}" required autofocus></textarea>
+  <div class="actions">
+    <select id="model" aria-label="Modèle">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    <button id="run" type="submit">Lancer</button>
+  </div>
+</form>
+
+<ul id="examples" aria-label="Exemples">
+  <li><button type="button">Ventes de tacos XL par mois sur les 12 derniers mois</button></li>
+  <li><button type="button">Les 10 produits les plus vendus le mois dernier</button></li>
+  <li><button type="button">Chiffre d'affaires par semaine depuis 3 mois</button></li>
+  <li><button type="button">Quels jours de la semaine vend-on le plus ?</button></li>
+</ul>
 </main>
 </body>
 </html>
