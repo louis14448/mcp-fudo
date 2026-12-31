@@ -4,11 +4,12 @@ import (
 	"context"
 	"net/url"
 	"sort"
+	"strings"
 
 	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
 
-func stockDefs(client fudo.FudoClient, cat *Catalog) []Definition {
+func stockDefs(client fudo.FudoClient) []Definition {
 	return []Definition{
 		{
 			Name:        "get_stock_movements",
@@ -19,50 +20,63 @@ func stockDefs(client fudo.FudoClient, cat *Catalog) []Definition {
 				{Name: "summary", Description: "true = totaux par produit/ingrédient au lieu des mouvements"},
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				t1, t2, err := dateParamsRange(params)
+				filter, err := v1DayFilter(stringParam(params, "t1"), stringParam(params, "t2"))
 				if err != nil {
 					return "", err
 				}
-				data, err := client.Get(ctx, "/stock_movements", url.Values{"t1": {t1}, "t2": {t2}})
+				doc, err := fetchV1List(ctx, client, v1Prefix+"/stock-movements", url.Values{
+					"filter[createdAt]":     {filter},
+					"fields[stockMovement]": {"comment,createdAt,delta,eventType,expense,ingredient,item,product,reason,resulting"},
+					"fields[product]":       {"name"},
+					"fields[ingredient]":    {"name"},
+					"include":               {"product,ingredient,item,item.sale"},
+					"sort":                  {"-createdAt"},
+				})
 				if err != nil {
 					return "", err
 				}
-				movements, err := decodeObjects(data)
-				if err != nil {
-					return "", err
-				}
-				products := cat.namesOrNil(ctx, kindProducts)
-				ingredients := cat.namesOrNil(ctx, kindIngredients)
+				movements := v1Objects(doc, nil)
+				var lookup nameLookup
+				products, ingredients := lookup.included(doc, "product", "Product"), lookup.included(doc, "ingredient", "Ingredient")
 				if boolParam(params, "summary") {
-					return compactJSON(summarizeStock(movements, products, ingredients))
+					return lookup.output(summarizeStock(movements, products, ingredients))
 				}
+				sales := itemSales(doc)
 				out := make([]map[string]any, len(movements))
 				for i, m := range movements {
-					out[i] = leanStockMovement(m, products, ingredients)
+					out[i] = leanStockMovement(m, products, ingredients, sales)
 				}
-				return compactJSON(out)
+				return lookup.output(out)
 			},
 		},
 	}
 }
 
-// leanStockMovement keeps the movement itself, replaces the embedded sale
-// (and expense) with its id, and adds product/ingredient names.
-func leanStockMovement(m map[string]any, products, ingredients map[string]string) map[string]any {
-	out := pick(m, "id", "createdAt", "eventType", "delta", "resulting", "productId", "ingredientId", "reason", "comment")
+// itemSales maps the id of each included sale item to the id of its sale.
+func itemSales(doc jsonAPIDoc) map[string]string {
+	sales := map[string]string{}
+	for _, inc := range doc.Included {
+		if ref := relRef(inc, "sale"); inc.Type == "Item" && ref != "" {
+			sales[inc.ID] = strings.TrimPrefix(ref, "Sale:")
+		}
+	}
+	return sales
+}
+
+// leanStockMovement keeps the movement itself and adds the product and
+// ingredient names and the id of the sale it comes from.
+func leanStockMovement(m map[string]any, products, ingredients, sales map[string]string) map[string]any {
+	out := pick(m, "id", "createdAt", "eventType", "delta", "resulting", "productId", "ingredientId", "reason", "comment", "expenseId")
 	if n := products[idKey(m["productId"])]; n != "" {
 		out["product"] = n
 	}
 	if n := ingredients[idKey(m["ingredientId"])]; n != "" {
 		out["ingredient"] = n
 	}
-	if id := nestedID(m, "sale"); id != nil {
-		out["saleId"] = id
-	} else if id := m["saleId"]; id != nil {
-		out["saleId"] = id
-	}
-	if id := nestedID(m, "expense"); id != nil {
-		out["expenseId"] = id
+	if id := sales[idKey(m["itemId"])]; id != "" {
+		out["saleId"] = jsonID(id)
+	} else if id := m["itemId"]; id != nil {
+		out["itemId"] = id // a sale line whose sale FUDO did not include
 	}
 	return out
 }
@@ -103,7 +117,7 @@ func summarizeStock(movements []map[string]any, products, ingredients map[string
 			totals[key] = tot
 			order = append(order, key)
 		}
-		delta, _ := m["delta"].(float64)
+		delta := attrNum(m, "delta")
 		event, _ := m["eventType"].(string)
 		if event == "" {
 			event = "unknown"

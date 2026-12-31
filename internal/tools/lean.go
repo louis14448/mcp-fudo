@@ -106,19 +106,6 @@ func setName(out map[string]any, nameKey string, id any, names map[string]string
 	out[idKeyName] = id
 }
 
-// nestedID returns obj[key]["id"] when obj[key] is an object (an embedded
-// FUDO resource), else obj[key] itself when it is a scalar id, else nil.
-func nestedID(obj map[string]any, key string) any {
-	switch v := obj[key].(type) {
-	case map[string]any:
-		return v["id"]
-	case nil:
-		return nil
-	default:
-		return v
-	}
-}
-
 // dropNulls returns a copy of v with every null object member removed, at
 // any depth. Input values are never modified.
 func dropNulls(v any) any {

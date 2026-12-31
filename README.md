@@ -21,7 +21,7 @@ FudoClient (HTTP + JWT)
 | Tool | Description |
 |------|-------------|
 | `get_sales_summary` | Revenue by period: totals per sale type, payment method, ticket count. Accepts `d/w/m` granularity. |
-| `get_tips_summary` | Total and count of tips over a period. |
+| `get_tips_summary` | Total and count of tips over a period, without the canceled tips. |
 | `get_expenses_summary` | Expense totals via JSON:API endpoint. |
 
 ### Detailed data — recommended window: max 1 week
@@ -30,14 +30,14 @@ FudoClient (HTTP + JWT)
 |------|-------------|
 | `get_sales` | Compact tickets: type, total, payments with names, lines as product/count/price with their subitems (modifiers, combo parts). `product` filters by name (case-insensitive substring) and keeps only matching lines (`total` stays the ticket total), `limit` keeps the first N tickets (oldest first), `full=true` returns raw web-app tickets. With `group_by` (`product`, `day`, `week`, `month`, `product,day`, `product,week`, `product,month`) it returns totals of closed sales (quantity, subQuantity, grossAmount, tickets) instead: 24 months take about a minute. `quantity` counts a product sold as a line, `subQuantity` as a subitem of another line; `grossAmount` is quantity × price of both (a line's price excludes its subitems) before ticket discounts, so not net revenue (use `get_sales_summary` for revenue). An `unresolved` count flags references FUDO did not include. One call stops after 15 minutes. Periods use the ticket creation time. Max range: 31 days of tickets, 1,100 days with `group_by`. |
 | `get_stock_movements` | Stock movements with product/ingredient names and `saleId`. `summary=true` returns totals per product or ingredient. |
-| `get_tips` | Tips: id, amount, payment type name, date, `saleId`. |
-| `get_expenses` | Auto-paginated expenses (50/page). |
+| `get_tips` | Tips: id, amount, payment type name, date, `saleId`. The canceled tips are listed too, with `canceled`. |
+| `get_expenses` | Expenses with supplier, category and payments; every page is read. |
 | `get_cash_movements` | Cash in/out entries. |
-| `get_cash_counts` | End-of-day cash register closures: key totals and per-payment-type detail (`full=true` for raw). Optional `t1`/`t2`; last 30 days by default. |
+| `get_cash_counts` | End-of-day cash register closures: key totals and per-payment-type detail (`full=true` for every field). The period applies to the closing date, or to the opening date while a register is open. Optional `t1`/`t2`; last 30 days by default. |
 
 ### Referentials — no date filter, load once
 
-Products, ingredients, providers, payment types, product and ingredient categories, kitchens, rooms and cash registers are cached in memory for 1 hour and return only their key fields; pass `full=true` for the raw FUDO objects. The cache also resolves names in `get_stock_movements` and `get_tips`.
+Products, ingredients, providers, payment types, product and ingredient categories, kitchens, rooms and cash registers are cached in memory for 1 hour and return only their key fields; pass `full=true` for every field. The cache also resolves the categories of products and ingredients and the payment types of `get_cash_counts`. When such a lookup fails, the answer keeps the ids and holds a `note` that names the missing list, with the rows under `data`.
 
 | Tool | Description |
 |------|-------------|
@@ -129,18 +129,18 @@ Enter your question (Ctrl+D to quit):
 
 ## Implementation notes
 
-**JWT auth** — obtained via `POST /authenticate`, stored in memory only, automatically refreshed on 401.
+**JWT auth** — obtained via `POST https://auth.fu.do/api`, stored in memory only, automatically refreshed on 401.
 Concurrent first calls share one login.
 
 **Rate limit** — every FUDO call is retried after HTTP 429 with backoff (5 s, 15 s, 30 s, 60 s, or `Retry-After` when longer), at most `http.max_retries` times and within `http.retry_budget_seconds` of total waiting per call (default 600 s). FUDO allows about 100 requests per 5 minutes per account, then asks to wait about 270 s.
 
 **Sales fetch** — compact tickets and `group_by` totals read the public API `/v1alpha1/sales` (JSON:API, 500 sales per page, filtered on `createdAt`, product and payment names included), with the same login token. `full=true` reads the web-app `/sales` (30 sales per page), one Santiago day at a time, 3 days in parallel.
 
-**Santiago timezone and date ranges** — dated tools take `t1` and `t2` as `YYYY-MM-DD`, both inclusive. They are converted to the UTC start of the day in `America/Santiago` (daylight saving aware: `T04:00:00.000Z` in winter, `T03:00:00.000Z` in summer); `t2` becomes the start of the day after it. The tz database is embedded with `time/tzdata`, so the binary needs no system zone files.
+**Santiago timezone and date ranges** — dated tools take `t1` and `t2` as `YYYY-MM-DD`, both inclusive. They are converted to the UTC start of the day in `America/Santiago` (daylight saving aware: `T04:00:00.000Z` in winter, `T03:00:00.000Z` in summer); `t2` becomes the start of the day after it. The `/v1alpha1` filters refuse milliseconds and take an inclusive end, so they get whole seconds and the last second of `t2`. The tz database is embedded with `time/tzdata`, so the binary needs no system zone files.
 
-**Two API formats** — most endpoints return plain JSON objects/arrays; `/v1alpha1/expenses/` uses JSON:API with `data[]` + `included[]`. A `resolveJSONAPI` helper flattens to-one and to-many relationships (for example `payments`) before returning results.
+**Two API formats** — the older routes (`/sales_summary`, `/sales`, `/products`, `/ingredients`, `/rooms`, `/tables`, `/combo_groups`, `/price_lists`) return plain JSON objects or arrays. All others are under `/v1alpha1` and use JSON:API with `data[]` + `included[]`; the tools flatten them and keep the field names of the older routes.
 
-**Expenses pagination** — `GET /v1alpha1/expenses/` returns 50 records per page. `get_expenses` iterates automatically until all pages are fetched.
+**Pagination** — `/v1alpha1` lists other than sales are read 500 items at a time with the `page[after]` cursor of `links.next`, until the last page. A read stops with an error after 10,000 items, to protect the FUDO request quota.
 
 ## Stack
 

@@ -1,18 +1,51 @@
 # FUDO API — Endpoints JSON
 
 Base URL : `https://api.fu.do`  
-Auth : `Authorization: Bearer <token>` (JWT obtenu via POST `/authenticate`)
+Connexion : `https://auth.fu.do/api`  
+Auth : `Authorization: Bearer <token>` (JWT obtenu à la connexion)
+
+> ⚠️ En 2026, FUDO a déplacé la plupart des anciennes routes vers `/v1alpha1`. Les anciennes
+> répondent 404. État vérifié le 2026-12-30. Les clients, fournisseurs et montants
+> de vente des exemples sont inventés.
+
+| Ancienne route | État | Route actuelle |
+| --- | --- | --- |
+| `/tips` | 404 | `/v1alpha1/tips` |
+| `/tips_summary` | 404 | `POST /v1alpha1/tips/summaries` |
+| `/cash_counts` | 404 | `/v1alpha1/cash-counts` |
+| `/cash_movements` | 404 | `/v1alpha1/cash-movements` |
+| `/stock_movements` | 404 | `/v1alpha1/stock-movements` |
+| `/payment_types` | 404 | `/v1alpha1/payment-methods` |
+| `/providers` | 404 | `/v1alpha1/providers` |
+| `/guests` | 404 | `/v1alpha1/customers` |
+| `/kitchens` | 404 | `/v1alpha1/kitchens` |
+| `/cash_registers` | 404 | `/v1alpha1/cash-registers` |
+| `/product_categories` | 404 | `/v1alpha1/product-categories` |
+| `/ingredient_categories` | 404 | `/v1alpha1/ingredient-categories` |
+| `/sales_summary`, `/sales`, `/products`, `/ingredients`, `/rooms`, `/tables`, `/combo_groups`, `/price_lists` | répondent encore | — |
+
+---
+
+## Règles communes de `/v1alpha1`
+
+- **Format JSON:API** : `data[]` (`type`, `id` en texte, `attributes`, `relationships`) et `included[]`
+  pour les ressources demandées avec `include`.
+- **Dates des filtres sans millisecondes** : `2026-05-01T04:00:00Z`. Avec `.000Z`, FUDO répond 400.
+- **Filtres** : `and(gte.DATE,lte.DATE)`, `eq.X`, `neq.true`, `is.null`. Les dates des réponses sont en UTC.
+- **Pagination par curseur** : envoyer `page[after]=` (vide) et `page[size]=500` (maximum utilisé), puis
+  reprendre le `page[after]` donné par `links.next`, jusqu'à ce que `links.next` soit absent ou nul.
+  Sans `page[after]` dans la requête, la réponse n'a pas de `links` : une liste coupée ne se voit pas.
+- **Champs** : `fields[type]=a,b`. Un champ inconnu donne 400. Certaines routes ne donnent presque
+  aucun champ si `fields` est absent.
 
 ---
 
 ## Authentification
 
 ```
-POST /authenticate
-Body: { "login": "admin@yourrestaurant", "password": "<FUDO_PWD>" }
+POST https://auth.fu.do/api
+Body: { "login": "<FUDO_LOGIN>", "password": "<FUDO_PWD>" }
 Response: { "token": "<jwt>" }
-
-GET /account   → valider que le token est encore valide
 ```
 
 ---
@@ -57,98 +90,88 @@ GET /sales_summary?dateType=m&dc=0&t1=2026-05-01T04:00:00.000Z&t2=2026-06-01T04:
 
 ---
 
-## 2. Propinas détaillées — `/tips`
+## 2. Propinas détaillées — `/v1alpha1/tips`
 
 ```
-GET /tips?dateType=m&dc=0&t1=2026-05-01T04:00:00.000Z&t2=2026-06-01T04:00:00.000Z
+GET /v1alpha1/tips?filter[createdAt]=and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)
+  &fields[tip]=amount,createdAt,canceled,paymentMethod,sale
+  &fields[paymentMethod]=name&include=paymentMethod&page[size]=500&page[after]=
 ```
 
-**Réponse :** dict indexé par tipId, chaque tip contient la vente complète embarquée :
 ```json
 {
-  "91": {
-    "id": 91,
-    "amount": "1200.0",
-    "canceled": null,
-    "paymentTypeId": 4,
-    "createdAt": "2026-05-27T22:30:02-04:00",
-    "sale": {
-      "id": 8001,
-      "cashRegisterId": 3,
-      "createdAt": "2026-05-27T20:36:28-04:00",
-      "closedAt": "2026-05-27T22:30:02-04:00",
-      "saleTypeId": 1,
-      "saleStateId": 3,
-      "tableId": 22,
-      "people": 3,
-      "guestId": null,
-      "userId": null,
-      "comment": null,
-      "discounts": [],
-      "shippingCosts": [],
-      "additions": [
-        { "id": 8101, "productId": 19, "count": 1.0, "price": 5000.0, "canceled": null, "paid": true, "comment": null }
-      ]
+  "data": [
+    {
+      "type": "Tip", "id": "91",
+      "attributes": { "amount": 1200.0, "canceled": null, "createdAt": "2026-05-28T02:30:02Z" },
+      "relationships": {
+        "paymentMethod": { "data": { "type": "PaymentMethod", "id": "4" } },
+        "sale": { "data": { "type": "Sale", "id": "8001" } }
+      }
     }
-  }
+  ],
+  "included": [{ "type": "PaymentMethod", "id": "4", "attributes": { "name": "Tarjeta demo" } }],
+  "links": { "next": null }
 }
 ```
 
+La vente n'est plus embarquée : seulement son id. L'app web filtre aussi sur `filter[sale][closedAt]`.
+
 ---
 
-## 3. Résumé des propinas — `/tips_summary`
+## 3. Résumé des propinas — `POST /v1alpha1/tips/summaries`
 
-```
-GET /tips_summary?dateType=m&dc=0&t1=2026-05-01T04:00:00.000Z&t2=2026-06-01T04:00:00.000Z
-```
+Lecture malgré le `POST` : FUDO calcule et n'enregistre rien.
 
-**Réponse :**
 ```json
-{ "tipsCount": 100, "total": "50000.0" }
+{ "data": { "type": "TipsSummary", "attributes": { "filter": {
+  "createdAt": "and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)" } } } }
 ```
+
+**Réponse :** `data.attributes` = `{ "count": 3, "total": 4500.5 }`. Les pourboires annulés
+ne sont pas comptés, alors que `/v1alpha1/tips` les liste (`canceled`) : même résultat que la somme de la
+liste sans eux. Période sans pourboire : 0.
 
 ---
 
-## 4. Clôtures de caisse — `/cash_counts`
+## 4. Clôtures de caisse — `/v1alpha1/cash-counts`
 
 ```
-GET /cash_counts
+GET /v1alpha1/cash-counts?filter[closedAt]=and(gte.2026-05-27T04:00:00Z,lte.2026-05-28T03:59:59Z)
+  &fields[cashCount]=canceled,openedAt,closedAt,init,income,expenditure,realLeftover,comment,incomeDetail,leftoverDetail,cashRegister
+  &fields[cashRegister]=name&include=cashRegister&sort=-createdAt&page[size]=500&page[after]=
 ```
 
-**Réponse :** dict indexé par cashCountId :
+- `filter[createdAt]` est refusé (400). `filter[closedAt]=is.null` donne les caisses encore ouvertes.
+- `expenditure` est l'ancien `outcome`. `fiscalIncome` n'existe plus.
+- Autres champs : `outcomeDetail`, `incomeDetailByDate`, `outcomeDetailByDate`, `createdBy`, `closedBy`.
+- `incomeDetail` et `leftoverDetail` sont indexés par id de moyen de paiement ; `incomeDetail` liste tous les
+  moyens, même inutilisés (montants nuls).
+
 ```json
 {
-  "500": {
-    "id": 500,
-    "cashRegisterId": 3,
-    "createdAt": "2026-05-27T12:24:47-04:00",
-    "openedAt": "2026-05-27T12:24:31-04:00",
-    "closedAt": "2026-05-27T22:33:12-04:00",
-    "init": 10000.0,
-    "income": 20000.0,
-    "realLeftover": 30000.0,
-    "fiscalIncome": 0.0,
-    "leftoverDetail": { "1": 10000, "4": 15000, "21": 5000, "27": 0 },
-    "incomeDetail": {
-      "1": { "tip": 1000, "payments": 2000, "cashMovement": null, "currentAccountTransaction": null }
-    },
-    "comment": null,
-    "canceled": null,
-    "closedById": 73,
-    "createdById": 73
-  }
+  "type": "CashCount", "id": "500",
+  "attributes": {
+    "openedAt": "2026-05-27T16:00:00Z", "closedAt": "2026-05-28T02:30:00Z", "canceled": null, "comment": null,
+    "init": 10000.0, "income": 20000.0, "expenditure": 1500.0, "realLeftover": 28500.0,
+    "incomeDetail": { "1": { "payments": 15000, "tip": 1000 }, "4": { "payments": 4000 } },
+    "leftoverDetail": { "1": 24500, "4": 4000 }
+  },
+  "relationships": { "cashRegister": { "data": { "type": "CashRegister", "id": "3" } } }
 }
 ```
 
 ---
 
-## 5. Types de paiement — `/payment_types`
+## 5. Types de paiement — `/v1alpha1/payment-methods`
 
 ```
-GET /payment_types
+GET /v1alpha1/payment-methods
 ```
 
-**Mapping complet des IDs :**
+**Champs :** `active`, `code`, `kind`, `name`, `position` (les ids sont ceux de l'ancienne route).
+
+**Mapping des IDs (relevé avant le déplacement, incomplet) :**
 
 | id | name | code | active |
 |----|------|------|--------|
@@ -245,24 +268,17 @@ GET /tables
 - `column` / `row` : position dans le plan de salle
 - `shape` : `"1"` = carré, `"0"` = rond
 
-> ℹ️ Ce référentiel permet de résoudre les `tableId` présents dans les ventes. Les catégories produits sont dans `/product_categories` (section 21), pas ici.
+> ℹ️ Ce référentiel permet de résoudre les `tableId` présents dans les ventes. Les catégories produits sont dans `/v1alpha1/product-categories` (section 21), pas ici.
 
 ---
 
-## 8. Cuisines — `/kitchens`
+## 8. Cuisines — `/v1alpha1/kitchens`
 
 ```
-GET /kitchens
+GET /v1alpha1/kitchens
 ```
 
-**Réponse :**
-```json
-{
-  "1": { "id": 1, "name": "Barra" },
-  "2": { "id": 2, "name": "Cocina" },
-  "3": { "id": 3, "name": "bar" }
-}
-```
+**Champs :** `name`, `combinedReceiptPrinting`.
 
 ---
 
@@ -282,19 +298,13 @@ GET /rooms
 
 ---
 
-## 10. Caisses — `/cash_registers`
+## 10. Caisses — `/v1alpha1/cash-registers`
 
 ```
-GET /cash_registers
+GET /v1alpha1/cash-registers?fields[cashRegister]=name,active,isDefault
 ```
 
-**Réponse :** (inclus dans `/rooms` ou endpoint séparé)
-```json
-{
-  "1": { "id": 1, "name": "Principal", "active": true },
-  "3": { "id": 3, "name": "Servicio", "active": true }
-}
-```
+Sans `fields`, la réponse ne contient que les ids.
 
 ---
 
@@ -323,12 +333,10 @@ GET /cash_registers
 
 ## 11. Dépenses — `/v1alpha1/expenses/`
 
-> ⚠️ Nouvelle version API (`v1alpha1`), format **JSON:API**, base URL différente.
-
 ```
 GET /v1alpha1/expenses/?sort=-createdAt
   &filter[createdAt]=and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)
-  &page[number]=1&page[size]=50
+  &page[size]=500&page[after]=
   &fields[expense]=amount,canceled,createdAt,date,expenseCategory,provider,description,dueDate,paymentDate,paymentMethod,status,payments,recurringExpense
   &fields[provider]=name
   &fields[expenseCategory]=name
@@ -340,8 +348,8 @@ GET /v1alpha1/expenses/?sort=-createdAt
 
 **Paramètres :**
 
-- `page[number]` / `page[size]` : pagination (max 50 par page)
-- `filter[createdAt]` : format `and(gte.DATE,lte.DATE)` en UTC
+- `page[size]` / `page[after]` : pagination par curseur (voir les règles communes)
+- `filter[createdAt]` : format `and(gte.DATE,lte.DATE)` en UTC, **sans millisecondes** (sinon 400)
 - `include` : ressources liées à embarquer dans la réponse
 
 **Réponse (format JSON:API) :**
@@ -376,7 +384,7 @@ GET /v1alpha1/expenses/?sort=-createdAt
     { "type": "PaymentMethod", "id": "7", "attributes": { "name": "Transferencia", "code": "transferencia" } },
     { "type": "Payment", "id": "401", "attributes": { "amount": 50000.0, "paid_at": "...", "canceled": null } }
   ],
-  "meta": { "total": 142, "page": 1, "size": 50 }
+  "links": { "next": null }
 }
 ```
 
@@ -405,6 +413,8 @@ Content-Type: application/json
 }
 ```
 
+**Réponse :** `data.attributes` = `{ "count": 12, "total": 150000, "unpaidTotal": 20000 }`.
+
 ---
 
 ## Catégories de dépenses (`expenseCategory`) — extraites du `included`
@@ -424,30 +434,9 @@ Content-Type: application/json
 | 29 | EMBALAJE ACEO |
 | 31 | CATEGORIE DEMO |
 
-## Fournisseurs (`provider`) — extraits du `included`
+## Fournisseurs (`provider`)
 
-| id | name |
-| -- | ---- |
-| 2 | PROVEEDOR DEMO 2 |
-| 5 | PROVEEDOR DEMO 5 |
-| 13 | PROVEEDOR DEMO 13 |
-| 18 | PROVEEDOR DEMO 18 |
-| 24 | PROVEEDOR DEMO 24 |
-| 25 | PROVEEDOR DEMO 25 |
-| 27 | PROVEEDOR DEMO 27 |
-| 34 | PROVEEDOR DEMO 34 |
-| 47 | PROVEEDOR DEMO 47 |
-| 66 | PROVEEDOR DEMO 66 |
-| 74 | PROVEEDOR DEMO 74 |
-| 76 | PROVEEDOR DEMO 76 |
-| 80 | PROVEEDOR DEMO 80 |
-| 92 | PROVEEDOR DEMO 92 |
-| 96 | PROVEEDOR DEMO 96 |
-| 106 | PROVEEDOR DEMO 106 |
-| 123 | PROVEEDOR DEMO 123 |
-| 127 | PROVEEDOR DEMO 127 |
-| 133 | PROVEEDOR DEMO 133 |
-| 152 | PROVEEDOR DEMO 152 |
+Les noms sont dans `included`. La route de la liste complète est en section 14.
 
 ---
 
@@ -484,92 +473,43 @@ GET /ingredients
 ---
 
 
-## 14. Fournisseurs — `/providers`
+## 14. Fournisseurs — `/v1alpha1/providers`
 
-```http
-GET /providers
+```
+GET /v1alpha1/providers?fields[provider]=name,active,comment,email,phone,address,fiscalNumber,providerHouseAccountBalance
 ```
 
-**Réponse :** dict indexé par providerId, 163 entrées :
-```json
-{
-  "5": {
-    "id": 5,
-    "name": "PROVEEDOR DEMO",
-    "email": "proveedor@example.com",
-    "address": "Calle Inventada 3",
-    "phone": "+56 2 0000 0000",
-    "comment": "entrega los lunes",
-    "active": true,
-    "fiscalNumber": "0-0",
-    "currentAccountBalance": 0.0
-  }
-}
-```
+**Champs acceptés :** `name`, `email`, `address`, `phone`, `comment`, `active`, `internal`, `providerHouseAccountBalance`
+(ancien `currentAccountBalance`), `fiscalNumber`, `financialCategory`, `minOrderAmount`.
+Sans `fields`, la réponse ne contient que `name`.
 
 ---
 
-## 15. Mouvements de stock — `/stock_movements`
+## 15. Mouvements de stock — `/v1alpha1/stock-movements`
 
-```http
-GET /stock_movements?t1=2026-05-28T04:00:00.000Z&t2=2026-05-29T04:00:00.000Z
+```
+GET /v1alpha1/stock-movements?filter[createdAt]=and(gte.2026-05-27T04:00:00Z,lte.2026-05-28T03:59:59Z)
+  &fields[stockMovement]=comment,createdAt,delta,eventType,expense,ingredient,item,product,reason,resulting
+  &fields[product]=name&fields[ingredient]=name
+  &include=product,ingredient,item,item.sale&sort=-createdAt&page[size]=500&page[after]=
 ```
 
-**Paramètres :**
-- `t1` / `t2` : intervalle ISO 8601 (timezone -04:00 Santiago)
+- La vente n'est plus embarquée : le mouvement donne `item`, et l'`item` inclus donne `sale`.
+- `fields[item]`, `fields[sale]` et `fields[expense]` sont refusés (400).
+- Autres filtres de l'app web : `eventType`, `productId`, `ingredientId`.
 
-**Réponse :** array trié par date décroissante, chaque mouvement embarque la vente complète :
 ```json
-[
-  {
-    "id": 1003,
-    "createdAt": "2026-05-27T22:30:30-04:00",
-    "eventType": "addition-create",
-    "delta": -1.0,
-    "resulting": 116.0,
-    "productId": 404,
-    "ingredientId": null,
-    "reason": null,
-    "expense": null,
-    "comment": null,
-    "userId": 72,
-    "sale": {
-      "id": 8002,
-      "createdAt": "2026-05-27T22:30:29-04:00",
-      "closedAt": "2026-05-27T22:58:02-04:00",
-      "tableId": null,
-      "people": null,
-      "guestId": null,
-      "userId": null,
-      "discounts": [{ "id": 8201, "amount": 1000.0, "canceled": null, "percentage": null }],
-      "shippingCosts": [{ "id": 8202, "amount": 0.0, "canceled": null, "applied": null, "percentage": null }],
-      "additions": [
-        {
-          "id": 8102,
-          "productId": 466,
-          "count": 1.0,
-          "price": 5200.0,
-          "canceled": null,
-          "paid": true,
-          "comment": "",
-          "comboAdditions": []
-        }
-      ],
-      "payments": [{ "paymentTypeId": 15, "amount": 9000.0 }]
-    }
+{
+  "type": "StockMovement", "id": "1003",
+  "attributes": { "createdAt": "2026-05-28T02:30:30Z", "eventType": "addition-create", "delta": -1.0, "resulting": 116.0, "reason": null, "comment": null },
+  "relationships": {
+    "product": { "data": { "type": "Product", "id": "404" } },
+    "ingredient": { "data": null },
+    "item": { "data": { "type": "Item", "id": "601" } },
+    "expense": { "data": null }
   }
-]
+}
 ```
-
-**`eventType` connus :**
-| valeur | signification |
-|--------|---------------|
-| `addition-create` | vente d'un produit |
-| `combo-addition-create` | vente d'un produit via combo |
-| `manual` | ajustement manuel |
-| `expense-create` | mouvement lié à une dépense |
-
-> ⚠️ `delta` négatif = consommation. `resulting` = stock résultant après mouvement. `ingredientId` renseigné si le mouvement porte sur un ingrédient plutôt qu'un produit.
 
 ---
 
@@ -658,91 +598,33 @@ GET /sales?dc=0&t1=2026-05-27T04:00:00.000Z&t2=2026-05-28T04:00:00.000Z
 
 ---
 
-## 17. Mouvements de caisse — `/cash_movements`
+## 17. Mouvements de caisse — `/v1alpha1/cash-movements`
 
-```http
-GET /cash_movements?dateType=m&t1=2026-05-01T04:00:00.000Z&t2=2026-06-01T04:00:00.000Z
+```
+GET /v1alpha1/cash-movements?filter[createdAt]=and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)
+  &fields[cashMovement]=amount,movementType,comment,createdAt,canceled,cashRegister,paymentMethod,createdBy
+  &sort=-createdAt&page[size]=500&page[after]=
 ```
 
-**Paramètres :**
-- `dateType` : `d` (jour) / `w` (semaine) / `m` (mois)
-- `t1` / `t2` : intervalle ISO 8601 (timezone -04:00 Santiago)
-
-**Réponse :** dict indexé par movementId :
-```json
-{
-  "601": {
-    "id": 601,
-    "cashRegisterId": 3,
-    "createdAt": "2026-05-23T20:56:44-04:00",
-    "type": "outcome",
-    "amount": 2000.0,
-    "paymentTypeId": 1,
-    "comment": "comentario demo",
-    "canceled": true,
-    "userId": 73
-  },
-  "602": {
-    "id": 602,
-    "cashRegisterId": 1,
-    "createdAt": "2026-05-14T17:55:07-04:00",
-    "type": "income",
-    "amount": 1000.0,
-    "paymentTypeId": 1,
-    "comment": "comentario demo",
-    "canceled": null,
-    "userId": 74
-  }
-}
-```
-
-**`type` possibles :** `income` / `outcome`
+**`movementType`** (ancien `type`) : `income` / `outcome`. Relations : `cashRegister`, `paymentMethod`, `createdBy`.
 
 ---
 
-## 18. Clients — `/guests`
+## 18. Clients — `/v1alpha1/customers`
 
-```http
-GET /guests
+```
+GET /v1alpha1/customers?sort=id&page[size]=500&page[after]=
+  &fields[customer]=active,address,comment,createdAt,discountPercentage,email,fiscalAddress,houseAccountBalance,houseAccountEnabled,name,paymentMethod,phone,vatNumber
 ```
 
-**Réponse :** dict indexé par guestId :
-```json
-{
-  "67": {
-    "id": 67,
-    "name": "Cliente Demo A",
-    "active": true,
-    "phone": "+56900000000",
-    "email": null,
-    "address": ["Calle Inventada 1", "1", "Depto", "Comuna Demo"],
-    "fiscalNumber": null,
-    "fiscalAddress": null,
-    "comment": null,
-    "paymentTypeId": null,
-    "hasCurrentAccount": null,
-    "currentAccountBalance": 0.0,
-    "discountPercentage": null
-  },
-  "26": {
-    "id": 26,
-    "name": "Cliente Demo B",
-    "active": false,
-    "phone": "000",
-    "email": "",
-    "address": ["Calle Inventada 2", "1", "2", "Comuna Demo"],
-    "fiscalNumber": "0-0",
-    "fiscalAddress": null,
-    "comment": "comentario demo",
-    "paymentTypeId": 1,
-    "hasCurrentAccount": false,
-    "currentAccountBalance": 0.0,
-    "discountPercentage": 50.0
-  }
-}
-```
+| Ancien champ | Champ actuel |
+| --- | --- |
+| `fiscalNumber` | `vatNumber` |
+| `hasCurrentAccount` | `houseAccountEnabled` |
+| `currentAccountBalance` | `houseAccountBalance` |
+| `paymentTypeId` | relation `paymentMethod` |
 
-> ℹ️ `address` est un array de 2 à 4 éléments : `[rue, numéro, complément?, quartier?]`. Nombreuses entrées avec des adresses fictives (`"1","1",...`) — données saisies à la va-vite en caisse. `discountPercentage` non null pour les clients avec remise permanente.
+`address` est maintenant un texte, plus un tableau. `discountPercentage` : remise permanente du client.
 
 ---
 
@@ -788,89 +670,25 @@ GET /combo_groups
 
 ---
 
-## 20. Catégories d'ingrédients — `/ingredient_categories`
+## 20. Catégories d'ingrédients — `/v1alpha1/ingredient-categories`
 
-```http
-GET /ingredient_categories
+```
+GET /v1alpha1/ingredient-categories
 ```
 
-**Réponse :** dict indexé par categoryId — résout `ingredientCategoryId` de `/ingredients` :
-
-```json
-{
-  "14": { "id": 14, "name": "PROTEINAS" },
-  "15": { "id": 15, "name": "EXTRA" },
-  "16": { "id": 16, "name": "SALSA" },
-  "17": { "id": 17, "name": "SUBINGREDIENTES" },
-  "18": { "id": 18, "name": "ELEMENTOS TACOS" },
-  "19": { "id": 19, "name": "POSTRE" },
-  "20": { "id": 20, "name": "EMBALAJE" },
-  "21": { "id": 21, "name": "BAR" },
-  "22": { "id": 22, "name": "ASEO" },
-  "23": { "id": 23, "name": "TABLAS" }
-}
-```
+**Champ :** `name`. Résout `ingredientCategoryId` de `/ingredients`.
 
 ---
 
-## 21. Catégories produits (détaillées) — `/product_categories`
+## 21. Catégories de produits — `/v1alpha1/product-categories`
 
-```http
-GET /product_categories
+```
+GET /v1alpha1/product-categories
 ```
 
-> ℹ️ Version enrichie de `/tables` (section 7) — mêmes données + champs menu en ligne, position, cuisine.
-
-**Réponse :** dict indexé par categoryId, entrées dupliquées (catégories parentes ET enfants au même niveau) :
-
-```json
-{
-  "3": {
-    "id": 3,
-    "name": "FRENCHTAKOS",
-    "parentId": null,
-    "kitchenId": 2,
-    "position": 100000,
-    "preparationTime": null,
-    "enableMobile": true,
-    "enableOnlineMenu": true,
-    "enableQrMenu": true,
-    "iconName": null,
-    "taxes": [],
-    "expressTakeawaySettings": null,
-    "subcategories": [
-      { "id": 5, "name": "PROTEINAS", "parentId": 3, "kitchenId": 2, "position": 2900000, "enableMobile": true, "enableOnlineMenu": false, "enableQrMenu": true }
-    ]
-  },
-  "8": {
-    "id": 8,
-    "name": "PICOTEO",
-    "parentId": null,
-    "kitchenId": 2,
-    "position": 300000,
-    "iconName": "genericas-entradas",
-    "subcategories": [
-      { "id": 40, "name": "FRITOS", "parentId": 8 }
-    ]
-  }
-}
-```
-
-**Catégories racines (parentId null) :**
-
-| id | name | kitchenId |
-| --- | --- | --- |
-| 3 | FRENCHTAKOS | 2 |
-| 9 | MENU | 2 |
-| 8 | PICOTEO | 2 |
-| 44 | SALADE | 2 |
-| 52 | QUICHE | 2 |
-| 45 | TABLAS | 2 |
-| 53 | CREPE - GALETTE | 2 |
-| 4 | POSTRES | 2 |
-| 27 | BEBIDAS | 4 |
-| 2 | BAR | null |
-| 42 | Pedidos ya | null |
+**Champs :** `name`, `position`, `preparationTime`, `iconName`, `enableMobile`, `enableOnlineMenu`, `enableQrMenu`,
+`visualizationSettings`. Relations : `parentCategory` (ancien `parentId`) et `kitchen`.
+Liste plate : les sous-catégories sont au même niveau, il n'y a plus de `subcategories`.
 
 ---
 

@@ -1,0 +1,1 @@
+{"data":[{"type":"Kitchen","id":"1","attributes":{"combinedReceiptPrinting":false,"name":"Cocina demo"}},{"type":"Kitchen","id":"2","attributes":{"combinedReceiptPrinting":false,"name":"Barra demo"}}],"links":{"self":"https://example.test/kitchens","next":null}}
