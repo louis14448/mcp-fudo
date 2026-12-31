@@ -22,7 +22,7 @@ FudoClient (HTTP + JWT)
 |------|-------------|
 | `get_sales_summary` | Revenue by period: totals per sale type, payment method, ticket count. `group_by=month` returns one summary per calendar month and the total of the period in one call. `date_type` (`d/w/m`) is passed to FUDO but does not split the totals. |
 | `get_tips_summary` | Total and count of tips over a period, without the canceled tips. |
-| `get_expenses_summary` | Number, total and unpaid total of the expenses, by date of the expense, without the canceled ones. `group_by=month` works as in `get_sales_summary`. |
+| `get_expenses_summary` | Number, total and unpaid total of the expenses, by date of the expense, without the canceled ones. `group_by=month` works as in `get_sales_summary`. `group_by=month,category` or `month,provider` gives the amount and the number by month and by category or supplier, up to 60 months in one call, with the optional filters `category` and `provider` (exact names). |
 
 ### Detailed data — recommended window: max 1 week
 
@@ -191,6 +191,13 @@ Concurrent first calls share one login.
 **Santiago timezone and date ranges** — dated tools take `t1` and `t2` as `YYYY-MM-DD`, both inclusive. They are converted to the UTC start of the day in `America/Santiago` (daylight saving aware: `T04:00:00.000Z` in winter, `T03:00:00.000Z` in summer); `t2` becomes the start of the day after it. The `/v1alpha1` filters refuse milliseconds and take an inclusive end, so they get whole seconds and the last second of `t2`. The date of an expense is a plain day: the expense tools send `t1` and `t2` as they are. The tz database is embedded with `time/tzdata`, so the binary needs no system zone files.
 
 **Summaries by month** — with `group_by=month`, `get_sales_summary` and `get_expenses_summary` send one FUDO request per calendar month, 3 at a time, and one more for the total of the period (24 months at most, so 25 requests). The answer is `{"months": [{"month", "t1", "t2", "note", "data"}], "total"}`, where `data` and `total` are the answers of FUDO, unchanged. `note` marks a month that is cut by `t1` or `t2`, in progress or in the future. A month that fails, or that FUDO answers without a summary, has an `error` in place of `data` and its name is in `missing_months`; a total that fails gives `total_error`. The call fails when no month could be read. After a rate limit, a refused token or 3 failed requests, no new request starts and the months left are listed as missing. Without `group_by`, the answer of FUDO comes back as it is.
+
+**Expenses by month and category or supplier** — with `group_by=month,category` or `month,provider`, `get_expenses_summary` sends two FUDO requests, whatever the period: `expenses/stats` for the sums, `expenses/summaries` for the total. The answer is `{"group_by", "scope", "category", "provider", "months": [{"month", "t1", "t2", "note", "amount", "count"}], "groups": [{"id", "name", "amount", "count", "by_month": {"2026-01": [amount, count]}}], "total", "period_total", "check"}`.
+
+- Canceled expenses are left out, unpaid ones are counted. `months` has every month of the period, with the notes of the summaries by month; a month that is not in `by_month` is 0.
+- `months` and `total` add up the groups of the answer. `period_total` is the total of FUDO without the filters, and `check` starts with `equal`, `different` or `not checked`: it compares that total with all the lines read, before the filters.
+- Expenses without a category or a supplier are in a line of their own, `(sans catégorie)` or `(sans fournisseur)`. Groups follow the FUDO id: two suppliers with the same name stay two lines, and a filter on that name keeps both. An id without a name is `(nom inconnu)`.
+- `category` and `provider` take a whole name, upper or lower case. An unknown name is an error with the names of the period. A line of FUDO that cannot be read makes the call fail.
 
 **Two API formats** — the older routes (`/sales_summary`, `/sales`, `/products`, `/ingredients`, `/rooms`, `/tables`, `/combo_groups`, `/price_lists`) return plain JSON objects or arrays. All others are under `/v1alpha1` and use JSON:API with `data[]` + `included[]`; the tools flatten them and keep the field names of the older routes.
 

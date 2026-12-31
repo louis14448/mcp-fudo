@@ -97,6 +97,21 @@ func monthSpans(from, to, today time.Time) []monthSpan {
 	return spans
 }
 
+// periodSpans cuts the days t1 to t2 (both included) at the month limits. More
+// than limit months is an error.
+func periodSpans(t1, t2 string, limit int) ([]monthSpan, error) {
+	if _, _, err := dayRange(t1, t2); err != nil {
+		return nil, err
+	}
+	from, _ := parseDate(t1)
+	to, _ := parseDate(t2)
+	if n := (to.Year()-from.Year())*12 + int(to.Month()-from.Month()) + 1; n > limit {
+		return nil, fmt.Errorf("%d months from %s to %s, at most %d in one call: split the period", n, t1, t2, limit)
+	}
+	y, m, d := nowFunc().In(santiagoLocation()).Date()
+	return monthSpans(from, to, time.Date(y, m, d, 0, 0, 0, 0, time.UTC)), nil
+}
+
 // monthEntry is one month of the answer. It holds data or error, never both.
 type monthEntry struct {
 	Month string          `json:"month"`
@@ -116,16 +131,10 @@ type monthlyAnswer struct {
 }
 
 func summaryByMonth(ctx context.Context, t1, t2 string, fetch summaryFetch) (string, error) {
-	if _, _, err := dayRange(t1, t2); err != nil {
+	spans, err := periodSpans(t1, t2, maxMonths)
+	if err != nil {
 		return "", err
 	}
-	from, _ := parseDate(t1)
-	to, _ := parseDate(t2)
-	if n := (to.Year()-from.Year())*12 + int(to.Month()-from.Month()) + 1; n > maxMonths {
-		return "", fmt.Errorf("%d months from %s to %s, at most %d in one call: split the period", n, t1, t2, maxMonths)
-	}
-	y, m, d := nowFunc().In(santiagoLocation()).Date()
-	spans := monthSpans(from, to, time.Date(y, m, d, 0, 0, 0, 0, time.UTC))
 
 	// The total is a figure of FUDO too: the last request asks for the whole
 	// period. One month is its own total.

@@ -429,9 +429,56 @@ Content-Type: application/json
 
 L'outil `get_expenses_summary` avec `group_by=month` envoie une requête par mois, plus une pour le total.
 
-**Piste non testée** (code public de l'app web, 2026-12-31) : `POST /v1alpha1/expenses/stats` regroupe par
-période en une requête, avec `type` = `ExpensesStats`, le même `filter` et `fields.expensesStats` = `amount.sum()`,
-`count()`, `expenseCategoryName` et `date.dateTruncWeek()` ou `dateTruncMonth()`. Elle ne donne pas le total impayé.
+---
+
+## 12 bis. Dépenses par mois, catégorie et fournisseur — `POST /v1alpha1/expenses/stats`
+
+```http
+POST /v1alpha1/expenses/stats
+Content-Type: application/json
+
+{
+  "data": {
+    "type": "ExpensesStats",
+    "attributes": {
+      "filter": { "date": "and(gte.2026-01-01,lte.2026-03-31)", "canceled": "neq.true" },
+      "fields": {
+        "expensesStats": ["amount.sum()", "count()", "date.dateTruncMonth()",
+          "expenseCategoryId", "expenseCategoryName", "providerId", "providerName"]
+      }
+    }
+  }
+}
+```
+
+**Réponse :** une ligne par combinaison des champs demandés, sans pagination :
+
+```json
+{
+  "data": [
+    {
+      "type": "ExpensesStats",
+      "id": "1",
+      "attributes": {
+        "amountSum": 150000,
+        "count": 3,
+        "dateDateTruncMonth": "2026-01-01T00:00:00Z",
+        "expenseCategoryId": 3,
+        "expenseCategoryName": "NOM CATEGORIE",
+        "providerId": 127,
+        "providerName": "NOM FOURNISSEUR"
+      }
+    }
+  ]
+}
+```
+
+- Vérifié le 2026-12-31 : sommes égales au détail d'un mois et à `expenses/summaries` sur 3 ans.
+- Une dépense sans catégorie a `expenseCategoryId` et `expenseCategoryName` à `null`.
+- Un mois sans dépense n'a pas de ligne. Pas de total impayé.
+- Vus dans le code public de l'app web, non testés : `date.dateTruncDay()`, `date.dateTruncWeek()`, `financialCategory`.
+
+L'outil `get_expenses_summary` l'utilise avec `group_by=month,category` ou `month,provider`.
 
 ---
 
