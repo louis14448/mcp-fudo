@@ -1,4 +1,7 @@
 config.yml
+/compose.yml
+/claude-token
+/.env
 *.token
 /server
 /agent

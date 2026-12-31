@@ -1,0 +1,34 @@
+# The web app on your own server, reachable only through Tailscale. See README.md.
+# Copy to compose.yml. A file .env beside it holds:
+#   HOST_HOME=/home/you      the home folder that has Claude Code
+#   HOST_USER=1000:1000      id -u and id -g of its owner
+name: mcp-fudo
+
+services:
+  web:
+    image: ghcr.io/louis14448/mcp-fudo-web:latest
+    user: "${HOST_USER:?set it in .env}"
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: America/Santiago # of the dates in the reports
+    # No `ports:`, on purpose. The app listens on a socket in ./run, which
+    # tailscale serve reads. A port could be opened by any program of the server,
+    # and Docker publishes ports around the firewall.
+    read_only: true
+    tmpfs: ["/tmp:mode=1777,size=512m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 512
+    volumes:
+      - { type: bind, source: ./run, target: /run/mcp-fudo, bind: { create_host_path: false } }
+      - { type: bind, source: ./reports, target: /reports, bind: { create_host_path: false } }
+      - { type: bind, source: ./config.yml, target: /config.yml, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: ./claude-token, target: /claude-token, read_only: true, bind: { create_host_path: false } }
+      # Claude Code of the server, at the same paths: its updates apply here too.
+      - { type: bind, source: "${HOST_HOME:?set it in .env}/.local/bin", target: "${HOST_HOME}/.local/bin", read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: "${HOST_HOME}/.local/share/claude", target: "${HOST_HOME}/.local/share/claude", read_only: true, bind: { create_host_path: false } }
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "3" }
