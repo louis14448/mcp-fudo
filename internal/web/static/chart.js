@@ -6,6 +6,9 @@ const top = 20;
 const bottom = 30;
 const rowsBelow = 520; // px, columns are too narrow under it
 
+// Texts are measured to be placed: the font must be there first.
+export const fontReady = document.fonts.load("13px Inter").catch(() => {});
+
 export function el(tag, className, text) {
   const e = document.createElement(tag);
   if (className) e.className = className;
@@ -128,7 +131,7 @@ function scale(ticks, from, to) {
 }
 
 // A single series has its values written on it when they fit.
-const written = (plot) => (plot.series.length === 1 && plot.labels.length <= 14 ? plot.table.rows.map((row) => row[1].text) : []);
+const written = (plot) => (plot.series.length === 1 && plot.labels.length <= 14 ? plot.series[0].short : []);
 
 // drawUpright draws lines and columns.
 function drawUpright(plot, width) {

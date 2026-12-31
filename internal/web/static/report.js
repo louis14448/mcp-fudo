@@ -1,8 +1,9 @@
 // The content of a report. Every text comes from Go and is inserted as text.
 import { chart, el } from "./chart.js";
 
-function fileLink(name, text) {
+function fileLink(name, text, label) {
   const a = el("a", "", text);
+  a.setAttribute("aria-label", label);
   a.href = "/reports/" + encodeURIComponent(name);
   a.target = "_blank";
   a.rel = "noopener";
@@ -11,15 +12,11 @@ function fileLink(name, text) {
 
 const printHint = ". Ouvre le HTML et imprime-le depuis Firefox (Ctrl+P, « Enregistrer au format PDF »).";
 
-function files(entry) {
-  const box = el("p", "files");
-  box.append(fileLink(entry.html, "Fichier HTML"));
-  if (entry.pdf) {
-    box.append(fileLink(entry.pdf, "PDF"));
-  } else {
-    box.append(el("span", "", "PDF non créé" + (entry.pdf_error ? " : " + entry.pdf_error : "") + printHint));
-  }
-  return box;
+// fileLinks returns the links of the files of a report, for the top bar.
+export function fileLinks(entry) {
+  const links = [fileLink(entry.html, "HTML", "Fichier HTML")];
+  if (entry.pdf) links.push(fileLink(entry.pdf, "PDF", "Fichier PDF"));
+  return links;
 }
 
 // renderReport returns the nodes of a report. info is a text about its run.
@@ -36,7 +33,9 @@ export function renderReport(entry, report, info, say) {
     header.append(banner);
   }
   if (report.summary) header.append(el("p", "summary", report.summary));
-  header.append(files(entry));
+  if (!entry.pdf) {
+    header.append(el("p", "no-pdf", "PDF non créé" + (entry.pdf_error ? " : " + entry.pdf_error : "") + printHint));
+  }
 
   const footer = el("footer");
   footer.append(el("p", "question", "Question : " + report.question),
@@ -73,7 +72,11 @@ function figures(kpis) {
   const list = el("dl", "kpis");
   for (const k of kpis) {
     const item = el("div");
-    item.append(el("dt", "", k.label), el("dd", "figure", k.value));
+    // Go puts a no-break space between a figure and its unit.
+    const [figure, ...unit] = k.value.split("\u00a0");
+    const value = el("dd", "figure", figure);
+    if (unit.length) value.append(" ", el("small", "", unit.join("\u00a0")));
+    item.append(el("dt", "", k.label), value);
     if (k.reference) item.append(el("dd", "reference", k.reference));
     list.append(item);
   }

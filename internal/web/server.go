@@ -32,7 +32,7 @@ const (
 
 	missingReport = "Ce rapport n'existe pas ou plus."
 
-	appPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; " +
+	appPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; " +
 		"form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
 	// A report has inline styles and nothing else: no script can run.
 	reportPolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
