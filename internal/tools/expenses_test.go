@@ -187,12 +187,25 @@ func TestGetExpensesSummary_inclusiveFilter(t *testing.T) {
 	if filter["createdAt"] != nil {
 		t.Error("the entry date must not filter the summary")
 	}
+	if filter["canceled"] != "neq.true" {
+		t.Errorf("canceled = %v, want neq.true", filter["canceled"])
+	}
 }
 
 func TestGetExpenses_refusesBadDates(t *testing.T) {
+	mock := &mockClient{
+		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
+			t.Errorf("GET %s: no request expected", path)
+			return []byte(expensesFixture), nil
+		},
+		postFunc: func(ctx context.Context, path string, b any) ([]byte, error) {
+			t.Errorf("POST %s: no request expected", path)
+			return []byte(`{}`), nil
+		},
+	}
 	for _, name := range []string{"get_expenses", "get_expenses_summary"} {
-		def := findDef(expensesDefs(&mockClient{}), name)
-		for _, dates := range [][2]string{{"2026-05-31", "2026-05-01"}, {"31/05/2026", "2026-06-01"}} {
+		def := findDef(expensesDefs(mock), name)
+		for _, dates := range [][2]string{{"2026-05-31", "2026-05-01"}, {"31/05/2026", "2026-06-01"}, {"2026-05-01", "2026-05-31),x"}} {
 			if _, err := def.Handler(context.Background(), map[string]any{"t1": dates[0], "t2": dates[1]}); err == nil {
 				t.Errorf("%s(%s, %s): expected an error", name, dates[0], dates[1])
 			}

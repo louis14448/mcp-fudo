@@ -31,7 +31,9 @@ Auth : `Authorization: Bearer <token>` (JWT obtenu à la connexion)
 - **Format JSON:API** : `data[]` (`type`, `id` en texte, `attributes`, `relationships`) et `included[]`
   pour les ressources demandées avec `include`.
 - **Dates des filtres sans millisecondes** : `2026-05-01T04:00:00Z`. Avec `.000Z`, FUDO répond 400.
-- **Filtres** : `and(gte.DATE,lte.DATE)`, `eq.X`, `neq.true`, `is.null`. Les dates des réponses sont en UTC.
+- **Filtres** : `and(gte.DATE,lte.DATE)`, `eq.X`, `neq.true`, `is.null`. Les heures des réponses sont en UTC.
+  Exception : `date`, `dueDate` et `paymentDate` d'une dépense sont des jours simples (`YYYY-MM-DD`), dans les
+  filtres comme dans les réponses.
 - **Pagination par curseur** : envoyer `page[after]=` (vide) et `page[size]=500` (maximum utilisé), puis
   reprendre le `page[after]` donné par `links.next`, jusqu'à ce que `links.next` soit absent ou nul.
   Sans `page[after]` dans la requête, la réponse n'a pas de `links` : une liste coupée ne se voit pas.

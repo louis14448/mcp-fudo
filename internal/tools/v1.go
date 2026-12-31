@@ -144,7 +144,7 @@ func v1Names(doc jsonAPIDoc, resourceType string) map[string]string {
 	return names
 }
 
-// v1DayFilter is the inclusive date filter of the /v1alpha1 routes for the
+// v1DayFilter is the inclusive filter on a time field (createdAt, closedAt) for the
 // Santiago days t1 to t2. These routes take lte and refuse milliseconds (HTTP
 // 400, checked live 2026-12-30), so the bound is the last second of t2.
 func v1DayFilter(t1, t2 string) (string, error) {
