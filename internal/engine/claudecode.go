@@ -151,6 +151,14 @@ func (c *ClaudeCode) Run(ctx context.Context, req Request, onCall func(Call)) Re
 	return r
 }
 
+// withoutToken returns the end of a text of claude that is safe to log.
+func withoutToken(text, token string) string {
+	if token != "" {
+		text = strings.ReplaceAll(text, token, "[token]")
+	}
+	return text[max(0, len(text)-2000):] // shorter than tail, which can cut a token
+}
+
 // run starts claude, follows it to its end and tells how it ended.
 func (c *ClaudeCode) run(ctx context.Context, req Request, s *stream, start time.Time) (Status, string) {
 	token, err := c.token()
@@ -177,7 +185,7 @@ func (c *ClaudeCode) run(ctx context.Context, req Request, s *stream, start time
 		cmd.Env = append(cmd.Env, tokenEnv+"="+token)
 	}
 	cmd.Stdin = strings.NewReader("Question :\n" + req.Question + "\n")
-	stderr := &tail{limit: 2000}
+	stderr := &tail{limit: 4000}
 	cmd.Stderr = stderr
 	cmd.WaitDelay = time.Second
 	proc.Isolate(cmd)
@@ -206,7 +214,7 @@ func (c *ClaudeCode) run(ctx context.Context, req Request, s *stream, start time
 	}
 	status, reason := s.outcome(req)
 	if status == Failed {
-		slog.Warn("run failed", "reason", reason, "exit", waitErr, "claude", s.errorText, "stderr", stderr.String())
+		slog.Warn("run failed", "reason", reason, "exit", waitErr, "claude", withoutToken(s.errorText, token), "stderr", withoutToken(stderr.String(), token))
 		if s.loggedOut && token != "" {
 			reason = "Claude refuse le jeton de l'abonnement, peut-être expiré. Crée-en un autre avec « claude setup-token » et remplace le contenu de " + c.TokenFile + "."
 		}

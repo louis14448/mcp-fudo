@@ -119,7 +119,7 @@ func privateDir(t *testing.T) string {
 
 func TestListen_FolderOpenToOthers(t *testing.T) {
 	dir := privateDir(t)
-	if err := os.Chmod(dir, 0o770); err != nil {
+	if err := os.Chmod(dir, 0o710); err != nil {
 		t.Fatal(err)
 	}
 	if l, err := listen("unix:" + filepath.Join(dir, "web.sock")); err == nil {
@@ -163,7 +163,7 @@ func TestListen_Socket(t *testing.T) {
 func TestHealth(t *testing.T) {
 	const origin = "https://host.example.ts.net:8443"
 	address := "unix:" + filepath.Join(privateDir(t), "web.sock")
-	if health(address, origin) == nil {
+	if health(address, origin, "owner@example.com") == nil {
 		t.Error("healthy without a server")
 	}
 	w := served()
@@ -186,11 +186,14 @@ func TestHealth(t *testing.T) {
 	})}
 	go func() { _ = server.Serve(l) }()
 	defer func() { _ = server.Close() }()
-	if err := health(address, origin); err != nil {
+	if err := health(address, origin, "owner@example.com"); err != nil {
 		t.Errorf("health = %v", err)
 	}
+	if health(address, origin, "renamed@example.com") == nil {
+		t.Error("healthy although the user of config.yml is refused")
+	}
 	open.Store(true)
-	if health(address, origin) == nil {
+	if health(address, origin, "owner@example.com") == nil {
 		t.Error("healthy although the door is open")
 	}
 }

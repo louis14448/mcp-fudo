@@ -76,7 +76,7 @@ func run(configFlag string, openBrowser, check bool) error {
 
 	if check {
 		app.Close()
-		return health(address, cfg.Web.PublicOrigin)
+		return health(address, cfg.Web.PublicOrigin, cfg.Web.TailscaleUser)
 	}
 
 	listener, err := listen(address)
@@ -181,10 +181,12 @@ func listen(address string) (net.Listener, error) {
 	if network != "unix" {
 		return net.Listen(network, name)
 	}
-	// Whoever can write in the folder can put another socket in its place.
+	// Whoever can write in the folder can put another socket in its place. No
+	// access at all also covers ACLs: their mask is the group part of the mode,
+	// and a default ACL would make the socket itself more open than the umask.
 	if dir, err := os.Stat(filepath.Dir(name)); err != nil {
 		return nil, err
-	} else if dir.Mode().Perm()&0o022 != 0 {
+	} else if dir.Mode().Perm()&0o077 != 0 {
 		return nil, fmt.Errorf("le dossier %s est ouvert à d'autres comptes. Protège-le : chmod 700", filepath.Dir(name))
 	}
 	if info, err := os.Lstat(name); err == nil && info.Mode().Type() == fs.ModeSocket {
@@ -204,8 +206,9 @@ func listen(address string) (net.Listener, error) {
 }
 
 // health checks that the app answers, and that it refuses a request that is
-// right in all but the identity, or the cookie.
-func health(address, publicOrigin string) error {
+// right in all but the identity, or the cookie. Behind tailscale serve, it also
+// checks that the user of config.yml gets in.
+func health(address, publicOrigin, user string) error {
 	network, name := split(address)
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -217,22 +220,31 @@ func health(address, publicOrigin string) error {
 	if network == "unix" {
 		target = "http://localhost/"
 	}
-	req, err := http.NewRequest(http.MethodGet, target, nil)
-	if err != nil {
+	ask := func(login string, want int) error {
+		req, err := http.NewRequest(http.MethodGet, target, nil)
+		if err != nil {
+			return err
+		}
+		if publicOrigin != "" {
+			req.Header.Set("X-Forwarded-Host", strings.TrimPrefix(publicOrigin, "https://"))
+		}
+		if login != "" {
+			req.Header.Set("Tailscale-User-Login", login)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != want {
+			return fmt.Errorf("status %d with login %q, want %d", res.StatusCode, login, want)
+		}
+		return nil
+	}
+	if err := ask("", http.StatusForbidden); err != nil || user == "" {
 		return err
 	}
-	if publicOrigin != "" {
-		req.Header.Set("X-Forwarded-Host", strings.TrimPrefix(publicOrigin, "https://"))
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	_ = res.Body.Close()
-	if res.StatusCode != http.StatusForbidden {
-		return fmt.Errorf("status %d without identity, want %d", res.StatusCode, http.StatusForbidden)
-	}
-	return nil
+	return ask(user, http.StatusOK)
 }
 
 // findConfig returns the absolute path of config.yml: the flag, then the

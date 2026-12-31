@@ -117,7 +117,7 @@ The web app turns a question into an HTML and PDF report. The image `ghcr.io/lou
 
 The server needs Docker with Compose, Tailscale 1.94 or later with HTTPS certificates enabled, and [Claude Code](https://code.claude.com/docs) installed for your user with its native installer. The image does not contain Claude Code: the container uses the one of the server, read-only.
 
-**Install**, as your normal user, in a folder of your choice:
+**Install**, as your normal user, in a folder inside your home folder that no other account can write to:
 
 ```bash
 umask 077
@@ -158,8 +158,8 @@ web:
 What to know about the access:
 
 - Only `tailscale_user` gets in, by the identity header that Tailscale Serve writes. Tailscale identifies a device, not a person: whoever uses one of your devices, and any program on it, the server included, gets in as you.
-- The socket and its folder must stay private to your user (`run/` in mode 700): a program that can open the socket can claim to be you.
-- Never use `tailscale funnel` or a `ports:` entry for this app. The app also refuses to use the identity header on a network port, and to start when others can write in `run/`.
+- The socket and its folder must stay private to your user (`run/` in mode 700, below folders that only you can change): a program that can open the socket can claim to be you.
+- Never use `tailscale funnel` or a `ports:` entry for this app. The app also refuses to use the identity header on a network port, and to start when others have any access to `run/`.
 - `listen`, `public_origin` and `tailscale_user` go together. If your page is refused, `sudo docker compose logs` shows the name or login that does not match.
 - The Chromium sandbox cannot start in a container without extra rights, hence `--no-sandbox`. This browser only opens the reports made by the app, which can neither run a script nor load anything from outside.
 
