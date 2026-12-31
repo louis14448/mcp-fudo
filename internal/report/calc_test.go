@@ -9,7 +9,7 @@ func num(v float64) *float64 { return &v }
 
 // plain replaces the special spaces and the minus sign, for readable tests.
 func plain(s string) string {
-	return strings.NewReplacer(thinSpace, " ", noBreak, " ", minus, "-").Replace(s)
+	return strings.NewReplacer(noBreak, " ", minus, "-").Replace(s)
 }
 
 func TestSumAndChange(t *testing.T) {
@@ -92,9 +92,9 @@ func TestFormat(t *testing.T) {
 		unit string
 		want string
 	}{
-		{1234567, "CLP", "1 234 567 CLP"},
-		{1234.6, "$", "1 235 CLP"},
-		{-1234567, "CLP", "-1 234 567 CLP"},
+		{1234567, "CLP", "1.234.567 CLP"},
+		{1234.6, "$", "1.235 CLP"},
+		{-1234567, "CLP", "-1.234.567 CLP"},
 		{-0.2, "CLP", "0 CLP"},
 		{0, "", "0"},
 		{999, "tickets", "999 tickets"},
@@ -106,11 +106,11 @@ func TestFormat(t *testing.T) {
 		}
 	}
 	for want, values := range map[string][]float64{
-		"0|2 500|5 000":         {0, 2500, 5000},
+		"0|2.500|5.000":         {0, 2500, 5000},
 		"0|10 k|20 k":           {0, 10000, 20000},
 		"0|0,5 M|1 M|1,5 M":     {0, 5e5, 1e6, 1.5e6},
 		"-2 Md|0|2 Md":          {-2e9, 0, 2e9},
-		"45 000 000|45 000 250": {45e6, 45000250},
+		"45.000.000|45.000.250": {45e6, 45000250},
 		"1,0002|1,0004|1,0006":  {1.0002, 1.0004, 1.0006},
 		"0|0,1|0,2|0,3":         {0, 0.1, 0.2, 0.30000000000000004},
 	} {
@@ -133,6 +133,31 @@ func TestTicks(t *testing.T) {
 			if got[i] <= got[i-1] {
 				t.Errorf("ticks(%v, %v) do not grow: %v", c[0], c[1], got)
 			}
+		}
+	}
+}
+
+func TestFormatShort(t *testing.T) {
+	for _, tc := range []struct {
+		v    float64
+		unit string
+		want string
+	}{
+		{0, "CLP", "0"},
+		{9999, "CLP", "9.999"},
+		{12.5, "%", "12,5"},
+		{10000, "CLP", "10,0 k"},
+		{97800, "CLP", "97,8 k"},
+		{-184000, "CLP", "-184,0 k"},
+		{999949, "CLP", "999,9 k"},
+		{999960, "CLP", "1,0 M"}, // not 1.000,0 k
+		{22436000, "CLP", "22,4 M"},
+		{5040000, "", "5,0 M"},
+		{999960000, "CLP", "1,0 Md"},
+		{1.5e13, "CLP", "15.000,0 Md"},
+	} {
+		if got := plain(formatShort(tc.v, tc.unit)); got != tc.want {
+			t.Errorf("formatShort(%v, %q) = %q, want %q", tc.v, tc.unit, got, tc.want)
 		}
 	}
 }
