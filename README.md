@@ -20,9 +20,9 @@ FudoClient (HTTP + JWT)
 
 | Tool | Description |
 |------|-------------|
-| `get_sales_summary` | Revenue by period: totals per sale type, payment method, ticket count. Accepts `d/w/m` granularity. |
+| `get_sales_summary` | Revenue by period: totals per sale type, payment method, ticket count. `group_by=month` returns one summary per calendar month and the total of the period in one call. `date_type` (`d/w/m`) is passed to FUDO but does not split the totals. |
 | `get_tips_summary` | Total and count of tips over a period, without the canceled tips. |
-| `get_expenses_summary` | Number, total and unpaid total of the expenses, by date of the expense, without the canceled ones. |
+| `get_expenses_summary` | Number, total and unpaid total of the expenses, by date of the expense, without the canceled ones. `group_by=month` works as in `get_sales_summary`. |
 
 ### Detailed data — recommended window: max 1 week
 
@@ -189,6 +189,8 @@ Concurrent first calls share one login.
 **Sales fetch** — compact tickets and `group_by` totals read the public API `/v1alpha1/sales` (JSON:API, 500 sales per page, filtered on `createdAt`, product and payment names included), with the same login token. `full=true` reads the web-app `/sales` (30 sales per page), one Santiago day at a time, 3 days in parallel.
 
 **Santiago timezone and date ranges** — dated tools take `t1` and `t2` as `YYYY-MM-DD`, both inclusive. They are converted to the UTC start of the day in `America/Santiago` (daylight saving aware: `T04:00:00.000Z` in winter, `T03:00:00.000Z` in summer); `t2` becomes the start of the day after it. The `/v1alpha1` filters refuse milliseconds and take an inclusive end, so they get whole seconds and the last second of `t2`. The date of an expense is a plain day: the expense tools send `t1` and `t2` as they are. The tz database is embedded with `time/tzdata`, so the binary needs no system zone files.
+
+**Summaries by month** — with `group_by=month`, `get_sales_summary` and `get_expenses_summary` send one FUDO request per calendar month, 3 at a time, and one more for the total of the period (24 months at most, so 25 requests). The answer is `{"months": [{"month", "t1", "t2", "note", "data"}], "total"}`, where `data` and `total` are the answers of FUDO, unchanged. `note` marks a month that is cut by `t1` or `t2`, in progress or in the future. A month that fails has an `error` in place of `data` and its name is in `missing_months`; a total that fails gives `total_error`. The call fails when no month could be read. After a rate limit or a refused login, no new request starts and the months left are listed as missing. Without `group_by`, the answer of FUDO comes back as it is.
 
 **Two API formats** — the older routes (`/sales_summary`, `/sales`, `/products`, `/ingredients`, `/rooms`, `/tables`, `/combo_groups`, `/price_lists`) return plain JSON objects or arrays. All others are under `/v1alpha1` and use JSON:API with `data[]` + `included[]`; the tools flatten them and keep the field names of the older routes.
 

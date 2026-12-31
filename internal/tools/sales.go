@@ -317,28 +317,27 @@ func salesDefs(client fudo.FudoClient) []Definition {
 		},
 		{
 			Name:        "get_sales_summary",
-			Description: "Résumé du CA par période : totaux par type de vente, moyen de paiement, nombre de tickets. OK sur longues périodes.",
+			Description: "Résumé du CA par période : totaux par type de vente, moyen de paiement, nombre de tickets. OK sur longues périodes. group_by=month = un résumé par mois en un seul appel.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
-				{Name: "date_type", Description: "Granularité : d (jour), w (semaine), m (mois). Défaut : d", Required: false},
+				{Name: "date_type", Description: "Granularité : d (jour), w (semaine), m (mois). Défaut : d. Ne découpe pas les totaux : pour un résumé par mois, utiliser group_by", Required: false},
+				groupByMonthParam,
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				t1, t2, err := dateParamsRange(params)
-				if err != nil {
-					return "", err
-				}
-				dt := stringParam(params, "date_type")
-				if dt == "" {
-					dt = "d"
-				}
-				data, err := client.Get(ctx, "/sales_summary", url.Values{
-					"dc": {"0"}, "t1": {t1}, "t2": {t2}, "dateType": {dt},
+				return summary(ctx, params, func(ctx context.Context, day1, day2 string) ([]byte, error) {
+					t1, t2, err := fudoDayRange(day1, day2)
+					if err != nil {
+						return nil, err
+					}
+					dt := stringParam(params, "date_type")
+					if dt == "" {
+						dt = "d"
+					}
+					return client.Get(ctx, "/sales_summary", url.Values{
+						"dc": {"0"}, "t1": {t1}, "t2": {t2}, "dateType": {dt},
+					})
 				})
-				if err != nil {
-					return "", err
-				}
-				return string(data), nil
 			},
 		},
 	}

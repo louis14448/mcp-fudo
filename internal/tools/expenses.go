@@ -25,13 +25,16 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 		},
 		{
 			Name:        "get_expenses_summary",
-			Description: "Résumé agrégé des dépenses sur une période : nombre, total, total impayé, sans les dépenses annulées. Période = date de la dépense, pas date de saisie dans FUDO. OK sur longues périodes.",
+			Description: "Résumé agrégé des dépenses sur une période : nombre, total, total impayé, sans les dépenses annulées. Période = date de la dépense, pas date de saisie dans FUDO. OK sur longues périodes. group_by=month = un résumé par mois en un seul appel.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
+				groupByMonthParam,
 			},
 			Handler: func(ctx context.Context, params map[string]any) (string, error) {
-				return getExpensesSummary(ctx, client, params)
+				return summary(ctx, params, func(ctx context.Context, t1, t2 string) ([]byte, error) {
+					return getExpensesSummary(ctx, client, t1, t2)
+				})
 			},
 		},
 	}
@@ -80,10 +83,10 @@ func getExpenses(ctx context.Context, client fudo.FudoClient, params map[string]
 	return string(result), nil
 }
 
-func getExpensesSummary(ctx context.Context, client fudo.FudoClient, params map[string]any) (string, error) {
-	filter, err := expenseDateFilter(stringParam(params, "t1"), stringParam(params, "t2"))
+func getExpensesSummary(ctx context.Context, client fudo.FudoClient, t1, t2 string) ([]byte, error) {
+	filter, err := expenseDateFilter(t1, t2)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	body := map[string]any{
@@ -98,9 +101,5 @@ func getExpensesSummary(ctx context.Context, client fudo.FudoClient, params map[
 		},
 	}
 
-	data, err := client.Post(ctx, v1Prefix+"/expenses/summaries", body)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
+	return client.Post(ctx, v1Prefix+"/expenses/summaries", body)
 }

@@ -71,12 +71,6 @@ func fudoDayRange(t1, t2 string) (string, string, error) {
 	return from.Format(fudoTimeLayout), to.Format(fudoTimeLayout), nil
 }
 
-// dateParamsRange reads the required t1/t2 tool parameters as an inclusive
-// day range, formatted for FUDO.
-func dateParamsRange(params map[string]any) (string, string, error) {
-	return fudoDayRange(stringParam(params, "t1"), stringParam(params, "t2"))
-}
-
 func stringParam(params map[string]any, key string) string {
 	v, _ := params[key].(string)
 	return v

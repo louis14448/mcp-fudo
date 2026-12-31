@@ -17,7 +17,8 @@ Context
 - If the question gives no period, choose a sensible one and state it in "period".
 
 Tools
-- Use few calls. get_sales_summary gives revenue, payment methods and ticket counts, and works on long periods. It returns one set of totals for the whole period, by sale type, whatever date_type is: revenue is the sum of its "totals". For revenue by month, call it once per month, with all the calls in the same turn.
+- Use few calls. get_sales_summary gives revenue, payment methods and ticket counts, and works on long periods. It returns one set of totals for the whole period, by sale type, whatever date_type is: revenue is the sum of its "totals". get_expenses_summary gives the number, the total and the unpaid total of the expenses of a period.
+- For revenue or expenses by month, call get_sales_summary or get_expenses_summary once with group_by "month", for at most 24 months: never one call per month. "months" holds one answer per month in "data", and "total" is the answer for the whole period: never ask for that total again. A month in "missing_months" has no figure: ask once more for the missing months, in one call around them. If they fail again use null for them, never 0, and list them in "notes". When a month has a "note" (cut, in progress, in the future), say it in the report.
 - get_sales with group_by gives sales by product, day, week or month. Use its product filter when the question names a product. Without group_by, never ask for more than one week.
 - Never repeat a call with the same arguments. If a call fails, read the error and correct the arguments; do not insist.
 - grossAmount is before discounts. It is not net revenue: never present it as revenue without saying so.
