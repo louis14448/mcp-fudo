@@ -267,10 +267,13 @@ func TestGrouped_totalOfFudoDiffersOrFails(t *testing.T) {
 		fake groupedFake
 		want string
 	}{
-		"amount":  {groupedFake{summary: `{"data":{"attributes":{"count":8,"total":355}}}`}, "different"},
-		"count":   {groupedFake{summary: `{"data":{"attributes":{"count":9,"total":354}}}`}, "different"},
-		"failed":  {groupedFake{summaryErr: errors.New("fudo: HTTP 500")}, "not checked: fudo: HTTP 500"},
-		"no data": {groupedFake{summary: `{}`}, "not checked"},
+		"amount":              {groupedFake{summary: `{"data":{"attributes":{"count":8,"total":355}}}`}, "different"},
+		"count":               {groupedFake{summary: `{"data":{"attributes":{"count":9,"total":354}}}`}, "different"},
+		"failed":              {groupedFake{summaryErr: errors.New("fudo: HTTP 500")}, "not checked: fudo: HTTP 500"},
+		"no data":             {groupedFake{summary: `{}`}, "not checked"},
+		"no total":            {groupedFake{summary: `{"data":{"attributes":{"count":0}}}`}, "not checked"},
+		"null with a count":   {groupedFake{summary: `{"data":{"attributes":{"count":8,"total":null}}}`}, "not checked"},
+		"count without total": {groupedFake{summary: `{"data":{"attributes":{"count":8}}}`}, "not checked"},
 		// Without expenses FUDO may give null for the sum; here it is not zero.
 		"null": {groupedFake{summary: `{"data":{"attributes":{"count":0,"total":null}}}`}, "different"},
 	} {

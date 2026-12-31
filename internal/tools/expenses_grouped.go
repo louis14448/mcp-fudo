@@ -352,15 +352,23 @@ func fetchExpensesTotal(ctx context.Context, client fudo.FudoClient, t1, t2 stri
 		Data struct {
 			Attributes struct {
 				Count *float64 `json:"count"`
-				Total float64  `json:"total"` // null when there is no expense
+				Total *float64 `json:"total"`
 			} `json:"attributes"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("parse expenses/summaries: %w", err)
 	}
-	if doc.Data.Attributes.Count == nil {
+	count, total := doc.Data.Attributes.Count, doc.Data.Attributes.Total
+	if !hasSummary(raw) || count == nil {
 		return nil, errors.New("FUDO gave an answer without a summary")
 	}
-	return &expenseFigure{doc.Data.Attributes.Total, *doc.Data.Attributes.Count}, nil
+	if total == nil {
+		// A sum of nothing can be null. With expenses, it is no total.
+		if *count != 0 {
+			return nil, errors.New("FUDO gave a number of expenses without a total")
+		}
+		total = new(float64)
+	}
+	return &expenseFigure{*total, *count}, nil
 }
