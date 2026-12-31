@@ -152,3 +152,41 @@ func TestMakePrivate(t *testing.T) {
 		t.Errorf("mode = %o, want 600", info.Mode().Perm())
 	}
 }
+
+func TestLoad_ServerWebValues(t *testing.T) {
+	cfg := loadText(t, `
+web:
+  listen: unix:/run/app/web.sock
+  public_origin: https://host.example.ts.net:8443
+  tailscale_user: someone@example.com
+  claude_token_file: /run/token
+`)
+	want := DefaultWeb()
+	want.Listen, want.PublicOrigin = "unix:/run/app/web.sock", "https://host.example.ts.net:8443"
+	want.TailscaleUser, want.ClaudeTokenFile = "someone@example.com", "/run/token"
+	want.Warnings = cfg.Web.Warnings // the missing caps
+	if !reflect.DeepEqual(cfg.Web, want) {
+		t.Errorf("Web = %+v, want %+v", cfg.Web, want)
+	}
+}
+
+// A mistake in these settings must lead back to the closed default.
+func TestLoad_InvalidServerWebValues(t *testing.T) {
+	for key, values := range map[string][]string{
+		"listen": {"0.0.0.0:80", "127.0.0.1:80", "'unix:'", "unix:relative.sock", "unix:/a/../b.sock", "/run/web.sock", "[a]"},
+		"public_origin": {"http://a.example", "https://", "https://a.example/", "https://a.example/x", "https://a.example?x", "https://A.example",
+			"https://a.example:443", "'https://a.example:'", "https://a.example:0", "https://a.example:99999", "https://u@a.example", "'https://a.example#'", "a.example", "'*'"},
+		"tailscale_user":    {"''", "' '", "'a b@example.com'", "'a@example.com '", "[a]"},
+		"claude_token_file": {"''", "' '"},
+	} {
+		for _, v := range values {
+			w := loadText(t, "web:\n  "+key+": "+v+"\n").Web
+			if w.Listen != "" || w.PublicOrigin != "" || w.TailscaleUser != "" || w.ClaudeTokenFile != "" {
+				t.Errorf("%s: %s accepted: %+v", key, v, w)
+			}
+			if !strings.Contains(strings.Join(w.Warnings, "\n"), "web."+key+" is invalid") {
+				t.Errorf("%s: %s gives no warning: %q", key, v, w.Warnings)
+			}
+		}
+	}
+}

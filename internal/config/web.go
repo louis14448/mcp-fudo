@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -25,6 +28,13 @@ type WebConfig struct {
 	MaxUSD        float64
 	MaxToolCalls  int
 	MaxMinutes    float64
+
+	// Settings of a server, all empty by default: the app then listens on
+	// this computer only and lets in by a one-time link.
+	Listen          string // unix:/path of the socket tailscale serve connects to
+	PublicOrigin    string // https://name[:port] in the address bar
+	TailscaleUser   string // login let in without a link
+	ClaudeTokenFile string // token of claude setup-token, "" for the login in the home folder
 
 	// Warnings lists the values that were replaced by their default.
 	Warnings []string
@@ -71,7 +81,35 @@ func (w *WebConfig) UnmarshalYAML(node *yaml.Node) error {
 	readField(w, fields, "max_usd", &w.MaxUSD, true, func(v float64) bool { return positive(v, maxUSD) })
 	readField(w, fields, "max_tool_calls", &w.MaxToolCalls, true, func(v int) bool { return v > 0 && v <= maxToolCalls })
 	readField(w, fields, "max_minutes", &w.MaxMinutes, true, func(v float64) bool { return positive(v, maxMinutes) })
+	// A mistake below leaves the setting empty, which opens nothing.
+	readField(w, fields, "listen", &w.Listen, false, isSocket)
+	readField(w, fields, "public_origin", &w.PublicOrigin, false, isHTTPSOrigin)
+	readField(w, fields, "tailscale_user", &w.TailscaleUser, false, func(v string) bool {
+		return v != "" && !strings.ContainsFunc(v, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) })
+	})
+	readField(w, fields, "claude_token_file", &w.ClaudeTokenFile, false, notBlank)
 	return nil
+}
+
+// isSocket accepts unix: and a clean absolute path. No network address is
+// accepted: the app must never listen beyond this computer.
+func isSocket(v string) bool {
+	path, found := strings.CutPrefix(v, "unix:")
+	return found && filepath.IsAbs(path) && filepath.Clean(path) == path && path != "/"
+}
+
+// isHTTPSOrigin accepts an origin exactly as a browser writes it, because it
+// is compared with the Origin header.
+func isHTTPSOrigin(v string) bool {
+	u, err := url.Parse(v)
+	if err != nil || u.Hostname() == "" || v != "https://"+u.Host || v != strings.ToLower(v) || strings.ContainsAny(v, "*") {
+		return false
+	}
+	if u.Host == u.Hostname() {
+		return true
+	}
+	port, err := strconv.Atoi(u.Port())
+	return err == nil && port > 0 && port <= 65535 && port != 443 && u.Host == u.Hostname()+":"+strconv.Itoa(port)
 }
 
 func positive(v, limit float64) bool { return !math.IsNaN(v) && v > 0 && v <= limit }

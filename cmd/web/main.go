@@ -4,11 +4,13 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,15 +34,16 @@ const serverBinary = "mcp-fudo-server"
 func main() {
 	configFlag := flag.String("config", "", "path of config.yml (default: beside the bin folder, then the current folder)")
 	noBrowser := flag.Bool("no-browser", false, "print the link without opening the browser")
+	check := flag.Bool("health", false, "check that the running app answers, then exit")
 	flag.Parse()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-	if err := run(*configFlag, !*noBrowser); err != nil {
+	if err := run(*configFlag, !*noBrowser, *check); err != nil {
 		fmt.Fprintln(os.Stderr, "mcp-fudo-web :", err)
 		os.Exit(1)
 	}
 }
 
-func run(configFlag string, openBrowser bool) error {
+func run(configFlag string, openBrowser, check bool) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -67,9 +71,14 @@ func run(configFlag string, openBrowser bool) error {
 		return err
 	}
 
-	listener, err := net.Listen("tcp4", address)
+	if check {
+		app.Close()
+		return health(address)
+	}
+
+	listener, err := listen(address)
 	if errors.Is(err, syscall.EADDRINUSE) {
-		return fmt.Errorf("le port %d est déjà utilisé. L'application tourne peut-être déjà ; sinon, change web.port dans config.yml", cfg.Web.Port)
+		return fmt.Errorf("l'adresse %s est déjà utilisée. L'application tourne peut-être déjà ; sinon, change web.port ou web.listen dans config.yml", address)
 	}
 	if err != nil {
 		return err
@@ -87,9 +96,13 @@ func run(configFlag string, openBrowser bool) error {
 			browse(link)
 		}
 	}
-	show()
-	fmt.Println("Entrée : nouveau lien. Ctrl+C : arrêter l'application.")
-	go onEnter(os.Stdin, show)
+	if cfg.Web.TailscaleUser != "" {
+		fmt.Println("Ouvre", cfg.Web.PublicOrigin, "depuis un appareil de ton compte Tailscale. Ctrl+C : arrêter l'application.")
+	} else {
+		show()
+		fmt.Println("Entrée : nouveau lien. Ctrl+C : arrêter l'application.")
+		go onEnter(os.Stdin, show)
+	}
 
 	select {
 	case err = <-served:
@@ -106,8 +119,13 @@ func run(configFlag string, openBrowser bool) error {
 	return err
 }
 
-// newApp builds the app and the address it listens on, this computer only.
+// newApp builds the app and the address it listens on, this computer only:
+// 127.0.0.1:port or unix:/path.
 func newApp(w config.WebConfig, configPath, binDir string) (*web.App, string, error) {
+	// On a port, any program of this computer could write the identity header.
+	if (w.Listen == "") != (w.PublicOrigin == "") || w.TailscaleUser != "" && w.Listen == "" {
+		return nil, "", errors.New("web.listen et web.public_origin vont ensemble dans config.yml, et web.tailscale_user demande les deux")
+	}
 	claude, err := config.Command(w.ClaudeCommand)
 	if err != nil {
 		return nil, "", err
@@ -123,15 +141,76 @@ func newApp(w config.WebConfig, configPath, binDir string) (*web.App, string, er
 	if dir, err = filepath.Abs(dir); err != nil {
 		return nil, "", err
 	}
-	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(w.Port))
+	token, err := config.ExpandHome(w.ClaudeTokenFile)
+	if err != nil {
+		return nil, "", err
+	}
+	if token != "" {
+		if token, err = filepath.Abs(token); err != nil {
+			return nil, "", err
+		}
+	}
+	host := net.JoinHostPort("127.0.0.1", strconv.Itoa(w.Port))
+	address := cmp.Or(w.Listen, host)
 	return web.New(web.Options{
-		Host:   address,
-		Engine: &engine.ClaudeCode{Command: claude, Server: filepath.Join(binDir, serverBinary), Config: configPath},
+		Host: host, PublicOrigin: w.PublicOrigin, User: w.TailscaleUser,
+		Engine: &engine.ClaudeCode{Command: claude, Server: filepath.Join(binDir, serverBinary), Config: configPath, TokenFile: token},
 		Store:  report.NewStore(dir, chrome),
 		Limits: web.Limits{MaxUSD: w.MaxUSD, MaxCalls: w.MaxToolCalls, MaxTime: time.Duration(w.MaxMinutes * float64(time.Minute))},
 		Models: config.Models,
 		Model:  w.Model,
 	}), address, nil
+}
+
+// split returns the network and the address for package net.
+func split(address string) (network, name string) {
+	if path, isSocket := strings.CutPrefix(address, "unix:"); isSocket {
+		return "unix", path
+	}
+	return "tcp4", address
+}
+
+// listen opens the address. A socket is readable by its owner only (and by
+// root, as tailscaled runs); one left by a killed app is replaced.
+func listen(address string) (net.Listener, error) {
+	network, name := split(address)
+	if network != "unix" {
+		return net.Listen(network, name)
+	}
+	if info, err := os.Lstat(name); err == nil && info.Mode().Type() == fs.ModeSocket {
+		conn, err := net.Dial(network, name)
+		if err == nil {
+			_ = conn.Close()
+			return nil, syscall.EADDRINUSE
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) { // nobody listens
+			if err := os.Remove(name); err != nil {
+				return nil, err
+			}
+		}
+	}
+	defer syscall.Umask(syscall.Umask(0o177)) // from its creation, not after it
+	return net.Listen(network, name)
+}
+
+// health checks that the app answers and refuses a request without identity.
+func health(address string) error {
+	network, name := split(address)
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, name)
+		},
+		DisableKeepAlives: true,
+	}}
+	res, err := client.Get("http://localhost/")
+	if err != nil {
+		return err
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		return fmt.Errorf("status %d without identity, want %d", res.StatusCode, http.StatusForbidden)
+	}
+	return nil
 }
 
 // findConfig returns the absolute path of config.yml: the flag, then the

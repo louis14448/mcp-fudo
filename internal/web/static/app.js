@@ -5,7 +5,7 @@ import { renderReport } from "./report.js";
 const $ = (id) => document.getElementById(id);
 const appName = document.title;
 const retryDelay = 3000;
-const expired = "Accès expiré. Appuie sur Entrée dans le terminal de mcp-fudo-web.";
+const expired = "Accès expiré. " + document.body.dataset.remedy;
 const silent = "L'application ne répond plus. Si elle est arrêtée, relance mcp-fudo-web.";
 
 let state = null; // the last one received

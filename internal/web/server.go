@@ -50,7 +50,13 @@ type App struct {
 
 // Options configures an App.
 type Options struct {
-	Host   string // 127.0.0.1:port, the only accepted Host header
+	Host string // 127.0.0.1:port, the only accepted Host header
+
+	// PublicOrigin replaces Host behind tailscale serve, on a Unix socket only.
+	// User is then the Tailscale login let in without a link, if any.
+	PublicOrigin string
+	User         string
+
 	Engine engine.Engine
 	Store  *report.Store
 	Limits Limits
@@ -59,7 +65,7 @@ type Options struct {
 }
 
 func New(o Options) *App {
-	a := &App{access: newAccess(o.Host), runner: newRunner(o.Engine, o.Store, o.Limits), store: o.Store, models: o.Models, model: o.Model}
+	a := &App{access: newAccess(o.Host, o.PublicOrigin, o.User), runner: newRunner(o.Engine, o.Store, o.Limits), store: o.Store, models: o.Models, model: o.Model}
 	static, err := fs.Sub(staticFiles, "static")
 	if err != nil {
 		panic(err) // the folder is embedded
@@ -79,7 +85,8 @@ func New(o Options) *App {
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.handler.ServeHTTP(w, r) }
 
-// NewLink returns a link that opens the app once.
+// NewLink returns a link that opens the app once, or "" when a Tailscale
+// identity opens it.
 func (a *App) NewLink() string { return a.access.newLink() }
 
 // Close stops the running question and ends the live connections.
@@ -108,7 +115,7 @@ func (a *App) index(w http.ResponseWriter, _ *http.Request) {
 	for _, m := range a.models {
 		options = append(options, option{Value: m, Label: strings.ToUpper(m[:1]) + m[1:], Selected: m == a.model})
 	}
-	if err := indexPage.Execute(w, map[string]any{"Models": options, "MaxQuestion": maxQuestion}); err != nil {
+	if err := indexPage.Execute(w, map[string]any{"Models": options, "MaxQuestion": maxQuestion, "Remedy": a.access.remedy()}); err != nil {
 		slog.Warn("write page", "error", err)
 	}
 }
