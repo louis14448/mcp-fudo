@@ -59,7 +59,7 @@ GET /sales_summary?dateType=m&dc=0&t1=2026-05-01T04:00:00.000Z&t2=2026-06-01T04:
 ```
 
 **Paramètres :**
-- `dateType` : `d` (jour) / `w` (semaine) / `m` (mois)
+- `dateType` : `d` (jour) / `w` (semaine) / `m` (mois). Accepté, mais ne découpe pas les totaux
 - `dc` : 0
 - `t1` / `t2` : intervalle ISO 8601 (timezone -04:00 Santiago)
 
@@ -89,6 +89,14 @@ GET /sales_summary?dateType=m&dc=0&t1=2026-05-01T04:00:00.000Z&t2=2026-06-01T04:
   "totalServiceCosts": 0.0
 }
 ```
+
+Une réponse = un seul jeu de totaux pour toute la période. Pour un résumé par mois, l'outil
+`get_sales_summary` avec `group_by=month` envoie une requête par mois, plus une pour le total.
+
+**Piste non testée** (code public de l'app web, 2026-12-31) : `POST /v1alpha1/sales/summaries` regroupe par
+période en une requête, avec `fields.salesSummary` = `price.sum()`, `saleId.countDistinct()`, `saleTypeId` et
+`createdAt.dateTruncDay()`, `dateTruncWeek()` ou `dateTruncMonth()`. Elle ne donne ni les moyens de paiement ni
+les propinas, et le fuseau horaire du découpage n'est pas connu.
 
 ---
 
@@ -417,7 +425,13 @@ Content-Type: application/json
 }
 ```
 
-**Réponse :** `data.attributes` = `{ "count": 12, "total": 150000, "unpaidTotal": 20000 }`.
+**Réponse :** `data.attributes` = `{ "count": 12, "total": 150000, "unpaidTotal": 20000 }`. `data.id` change à chaque appel, même identique.
+
+L'outil `get_expenses_summary` avec `group_by=month` envoie une requête par mois, plus une pour le total.
+
+**Piste non testée** (code public de l'app web, 2026-12-31) : `POST /v1alpha1/expenses/stats` regroupe par
+période en une requête, avec `type` = `ExpensesStats`, le même `filter` et `fields.expensesStats` = `amount.sum()`,
+`count()`, `expenseCategoryName` et `date.dateTruncWeek()` ou `dateTruncMonth()`. Elle ne donne pas le total impayé.
 
 ---
 
