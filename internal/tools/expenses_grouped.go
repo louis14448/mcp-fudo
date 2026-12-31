@@ -307,11 +307,20 @@ func fetchExpenseLines(ctx context.Context, client fudo.FudoClient, t1, t2 strin
 }
 
 // newExpenseRef reads the category or the supplier of a line. ok is false when
-// FUDO did not send the fields; null is an expense without one.
+// a field is missing or has another type than expected; null is an expense
+// without one.
 func newExpenseRef(attrs map[string]any, d expenseDimension) (ref expenseRef, ok bool) {
 	id, okID := attrs[d.idField]
-	_, okName := attrs[d.nameField]
-	name := attrStr(attrs, d.nameField)
+	switch id.(type) {
+	case nil, float64, string:
+	default:
+		return ref, false
+	}
+	value, okName := attrs[d.nameField]
+	name, isText := value.(string)
+	if value != nil && !isText {
+		return ref, false
+	}
 	switch {
 	case id != nil:
 		ref = expenseRef{key: fmt.Sprintf("id %v", id), name: name, id: id}

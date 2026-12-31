@@ -292,14 +292,16 @@ func TestGrouped_totalOfFudoDiffersOrFails(t *testing.T) {
 func TestGrouped_unreadableAnswer(t *testing.T) {
 	line := func(attrs string) string { return `{"data":[{"attributes":{` + attrs + `}}]}` }
 	for name, stats := range map[string]string{
-		"not JSON":     `<html>`,
-		"no data":      `{}`,
-		"null data":    `{"data":null}`,
-		"no month":     line(`"amountSum":1,"count":1`),
-		"other period": line(`"amountSum":1,"count":1,"dateDateTruncMonth":"2025-12-01T00:00:00Z"`),
-		"no amount":    line(`"count":1,"dateDateTruncMonth":"2026-01-01T00:00:00Z"`),
-		"no count":     line(`"amountSum":1,"dateDateTruncMonth":"2026-01-01T00:00:00Z"`),
-		"no category":  line(`"amountSum":1,"count":1,"dateDateTruncMonth":"2026-01-01T00:00:00Z","providerId":1,"providerName":"Demo"`),
+		"not JSON":        `<html>`,
+		"no data":         `{}`,
+		"null data":       `{"data":null}`,
+		"no month":        line(`"amountSum":1,"count":1`),
+		"other period":    line(`"amountSum":1,"count":1,"dateDateTruncMonth":"2025-12-01T00:00:00Z"`),
+		"no amount":       line(`"count":1,"dateDateTruncMonth":"2026-01-01T00:00:00Z"`),
+		"no count":        line(`"amountSum":1,"dateDateTruncMonth":"2026-01-01T00:00:00Z"`),
+		"no category":     line(`"amountSum":1,"count":1,"dateDateTruncMonth":"2026-01-01T00:00:00Z","providerId":1,"providerName":"Demo"`),
+		"name not a text": line(`"amountSum":1,"count":1,"dateDateTruncMonth":"2026-01-01T00:00:00Z","providerId":1,"providerName":"Demo","expenseCategoryId":null,"expenseCategoryName":7`),
+		"id not readable": line(`"amountSum":1,"count":1,"dateDateTruncMonth":"2026-01-01T00:00:00Z","providerId":1,"providerName":"Demo","expenseCategoryId":{"id":7},"expenseCategoryName":"CAT UNO"`),
 	} {
 		if out, err := groupedCall(&groupedFake{stats: stats}, nil); err == nil {
 			t.Errorf("%s: no error, got %s", name, out)
