@@ -31,7 +31,9 @@ Auth : `Authorization: Bearer <token>` (JWT obtenu à la connexion)
 - **Format JSON:API** : `data[]` (`type`, `id` en texte, `attributes`, `relationships`) et `included[]`
   pour les ressources demandées avec `include`.
 - **Dates des filtres sans millisecondes** : `2026-05-01T04:00:00Z`. Avec `.000Z`, FUDO répond 400.
-- **Filtres** : `and(gte.DATE,lte.DATE)`, `eq.X`, `neq.true`, `is.null`. Les dates des réponses sont en UTC.
+- **Filtres** : `and(gte.DATE,lte.DATE)`, `eq.X`, `neq.true`, `is.null`. Les heures des réponses sont en UTC.
+  Exception : `date`, `dueDate` et `paymentDate` d'une dépense sont des jours simples (`YYYY-MM-DD`), dans les
+  filtres comme dans les réponses.
 - **Pagination par curseur** : envoyer `page[after]=` (vide) et `page[size]=500` (maximum utilisé), puis
   reprendre le `page[after]` donné par `links.next`, jusqu'à ce que `links.next` soit absent ou nul.
   Sans `page[after]` dans la requête, la réponse n'a pas de `links` : une liste coupée ne se voit pas.
@@ -335,7 +337,7 @@ Sans `fields`, la réponse ne contient que les ids.
 
 ```
 GET /v1alpha1/expenses/?sort=-createdAt
-  &filter[createdAt]=and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)
+  &filter[date]=and(gte.2026-05-01,lte.2026-05-31)
   &page[size]=500&page[after]=
   &fields[expense]=amount,canceled,createdAt,date,expenseCategory,provider,description,dueDate,paymentDate,paymentMethod,status,payments,recurringExpense
   &fields[provider]=name
@@ -349,7 +351,9 @@ GET /v1alpha1/expenses/?sort=-createdAt
 **Paramètres :**
 
 - `page[size]` / `page[after]` : pagination par curseur (voir les règles communes)
-- `filter[createdAt]` : format `and(gte.DATE,lte.DATE)` en UTC, **sans millisecondes** (sinon 400)
+- `filter[date]` : date de la dépense, format `and(gte.YYYY-MM-DD,lte.YYYY-MM-DD)`, sans heure. Utilisé par les outils.
+- `filter[createdAt]` : date de saisie dans FUDO, format `and(gte.DATE,lte.DATE)` en UTC, **sans millisecondes** (sinon 400)
+- `filter[dueDate]` : date d'échéance, même format que `filter[date]`
 - `include` : ressources liées à embarquer dans la réponse
 
 **Réponse (format JSON:API) :**
@@ -363,10 +367,10 @@ GET /v1alpha1/expenses/?sort=-createdAt
         "amount": 50000.0,
         "canceled": null,
         "createdAt": "2026-05-24T19:44:58Z",
-        "date": "2026-04-23",
+        "date": "2026-05-23",
         "description": "",
         "dueDate": null,
-        "paymentDate": "2026-04-23",
+        "paymentDate": "2026-05-23",
         "status": "PAID"
       },
       "relationships": {
@@ -403,7 +407,7 @@ Content-Type: application/json
     "type": "ExpensesSummary",
     "attributes": {
       "filter": {
-        "createdAt": "and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)",
+        "date": "and(gte.2026-05-01,lte.2026-05-31)",
         "dueDate": "and(gte.2019-12-31,lte.2026-05-27)",
         "canceled": "neq.true",
         "status": "eq.UNPAID"

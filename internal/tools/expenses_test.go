@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -138,10 +139,10 @@ func TestGetExpensesSummary_postsCorrectBody(t *testing.T) {
 }
 
 func TestGetExpenses_inclusiveFilterAndPayments(t *testing.T) {
-	var filter string
+	var got url.Values
 	mock := &mockClient{
 		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
-			filter = params.Get("filter[createdAt]")
+			got = params
 			return []byte(expensesFixture), nil
 		},
 	}
@@ -150,9 +151,12 @@ func TestGetExpenses_inclusiveFilterAndPayments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handler() error = %v", err)
 	}
-	// createdAt has second precision: the last second of 2026-05-31 in Santiago.
-	if want := "and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)"; filter != want {
-		t.Errorf("filter[createdAt] = %q, want %q", filter, want)
+	// The date of the expense is a plain day, without a time zone.
+	if want := "and(gte.2026-05-01,lte.2026-05-31)"; got.Get("filter[date]") != want {
+		t.Errorf("filter[date] = %q, want %q", got.Get("filter[date]"), want)
+	}
+	if got.Has("filter[createdAt]") {
+		t.Error("the entry date must not filter the expenses")
 	}
 	var items []map[string]any
 	if err := json.Unmarshal([]byte(result), &items); err != nil {
@@ -178,7 +182,64 @@ func TestGetExpensesSummary_inclusiveFilter(t *testing.T) {
 		t.Fatalf("Handler() error = %v", err)
 	}
 	filter := body["data"].(map[string]any)["attributes"].(map[string]any)["filter"].(map[string]any)
-	if want := "and(gte.2026-12-01T03:00:00Z,lte.2027-01-01T02:59:59Z)"; filter["createdAt"] != want {
-		t.Errorf("createdAt = %v, want %q", filter["createdAt"], want)
+	if want := "and(gte.2026-12-01,lte.2026-12-31)"; filter["date"] != want {
+		t.Errorf("date = %v, want %q", filter["date"], want)
+	}
+	if filter["createdAt"] != nil {
+		t.Error("the entry date must not filter the summary")
+	}
+	if filter["canceled"] != "neq.true" {
+		t.Errorf("canceled = %v, want neq.true", filter["canceled"])
+	}
+}
+
+func TestGetExpenses_refusesBadDates(t *testing.T) {
+	mock := &mockClient{
+		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
+			t.Errorf("GET %s: no request expected", path)
+			return []byte(expensesFixture), nil
+		},
+		postFunc: func(ctx context.Context, path string, b any) ([]byte, error) {
+			t.Errorf("POST %s: no request expected", path)
+			return []byte(`{}`), nil
+		},
+	}
+	for _, name := range []string{"get_expenses", "get_expenses_summary"} {
+		def := findDef(expensesDefs(mock), name)
+		for _, dates := range [][2]string{{"2026-05-31", "2026-05-01"}, {"31/05/2026", "2026-06-01"}, {"2026-05-01", "2026-05-31),x"}} {
+			if _, err := def.Handler(context.Background(), map[string]any{"t1": dates[0], "t2": dates[1]}); err == nil {
+				t.Errorf("%s(%s, %s): expected an error", name, dates[0], dates[1])
+			}
+		}
+	}
+}
+
+// An expense typed in late has a recent createdAt and an old date: the list
+// follows the date, latest first, and keeps the order of FUDO for one day.
+func TestGetExpenses_sortedByExpenseDate(t *testing.T) {
+	mock := &mockClient{
+		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
+			return []byte(`{"data":[
+				{"type":"Expense","id":"4","attributes":{"date":"2026-05-02","createdAt":"2026-06-20T15:00:00Z"}},
+				{"type":"Expense","id":"3","attributes":{"date":"2026-05-30","createdAt":"2026-06-01T15:00:00Z"}},
+				{"type":"Expense","id":"2","attributes":{"date":"2026-05-02","createdAt":"2026-05-02T15:00:00Z"}}
+			],"links":{"next":null}}`), nil
+		},
+	}
+	def := findDef(expensesDefs(mock), "get_expenses")
+	result, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-31"})
+	if err != nil {
+		t.Fatalf("Handler() error = %v", err)
+	}
+	var items []map[string]any
+	if err := json.Unmarshal([]byte(result), &items); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, item := range items {
+		got = append(got, fmt.Sprint(item["id"]))
+	}
+	if want := "3 4 2"; strings.Join(got, " ") != want {
+		t.Errorf("ids = %v, want %s", got, want)
 	}
 }

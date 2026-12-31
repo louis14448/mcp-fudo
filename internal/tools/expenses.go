@@ -3,7 +3,9 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
+	"sort"
 
 	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
@@ -12,7 +14,7 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 	return []Definition{
 		{
 			Name:        "get_expenses",
-			Description: "Dépenses détaillées avec fournisseur, catégorie et paiements. Toutes les pages sont récupérées automatiquement. Période = date de saisie dans FUDO, pas date de la dépense (champ date).",
+			Description: "Dépenses détaillées avec fournisseur, catégorie et paiements. Toutes les pages sont récupérées automatiquement. Période = date de la dépense (champ date), pas date de saisie dans FUDO (createdAt). Contient aussi les dépenses annulées (champ canceled), à exclure d'un total.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
@@ -23,7 +25,7 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 		},
 		{
 			Name:        "get_expenses_summary",
-			Description: "Résumé agrégé des dépenses sur une période : nombre, total, total impayé. Période = date de saisie dans FUDO. OK sur longues périodes.",
+			Description: "Résumé agrégé des dépenses sur une période : nombre, total, total impayé, sans les dépenses annulées. Période = date de la dépense, pas date de saisie dans FUDO. OK sur longues périodes.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
@@ -35,15 +37,25 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 	}
 }
 
+// expenseDateFilter is the inclusive filter on the date of an expense, for the
+// days t1 to t2. That date is a plain day, not a time, so the filter has no
+// time and no time zone, as in the FUDO web app.
+func expenseDateFilter(t1, t2 string) (string, error) {
+	if _, _, err := dayRange(t1, t2); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("and(gte.%s,lte.%s)", t1, t2), nil
+}
+
 func getExpenses(ctx context.Context, client fudo.FudoClient, params map[string]any) (string, error) {
-	filter, err := v1DayFilter(stringParam(params, "t1"), stringParam(params, "t2"))
+	filter, err := expenseDateFilter(stringParam(params, "t1"), stringParam(params, "t2"))
 	if err != nil {
 		return "", err
 	}
 
 	doc, err := fetchV1List(ctx, client, v1Prefix+"/expenses/", url.Values{
 		"sort":                    {"-createdAt"},
-		"filter[createdAt]":       {filter},
+		"filter[date]":            {filter},
 		"fields[expense]":         {"amount,canceled,createdAt,date,expenseCategory,provider,description,dueDate,paymentDate,paymentMethod,status,payments,recurringExpense"},
 		"fields[provider]":        {"name"},
 		"fields[expenseCategory]": {"name"},
@@ -55,6 +67,12 @@ func getExpenses(ctx context.Context, client fudo.FudoClient, params map[string]
 		return "", err
 	}
 
+	// FUDO sorts by entry date, the order its pages were checked with. An
+	// expense can be typed in weeks late, so the answer follows its own date.
+	sort.SliceStable(doc.Data, func(i, j int) bool {
+		return attrStr(doc.Data[i].Attributes, "date") > attrStr(doc.Data[j].Attributes, "date")
+	})
+
 	result, err := json.Marshal(resolveJSONAPI(doc))
 	if err != nil {
 		return "", err
@@ -63,7 +81,7 @@ func getExpenses(ctx context.Context, client fudo.FudoClient, params map[string]
 }
 
 func getExpensesSummary(ctx context.Context, client fudo.FudoClient, params map[string]any) (string, error) {
-	filter, err := v1DayFilter(stringParam(params, "t1"), stringParam(params, "t2"))
+	filter, err := expenseDateFilter(stringParam(params, "t1"), stringParam(params, "t2"))
 	if err != nil {
 		return "", err
 	}
@@ -73,8 +91,8 @@ func getExpensesSummary(ctx context.Context, client fudo.FudoClient, params map[
 			"type": "ExpensesSummary",
 			"attributes": map[string]any{
 				"filter": map[string]string{
-					"createdAt": filter,
-					"canceled":  "neq.true",
+					"date":     filter,
+					"canceled": "neq.true",
 				},
 			},
 		},
