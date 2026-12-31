@@ -21,7 +21,7 @@ FudoClient (HTTP + JWT)
 | Tool | Description |
 |------|-------------|
 | `get_sales_summary` | Revenue by period: totals per sale type, payment method, ticket count. Accepts `d/w/m` granularity. |
-| `get_tips_summary` | Total and count of tips over a period. |
+| `get_tips_summary` | Total and count of tips over a period, without the canceled tips. |
 | `get_expenses_summary` | Expense totals via JSON:API endpoint. |
 
 ### Detailed data — recommended window: max 1 week
@@ -30,7 +30,7 @@ FudoClient (HTTP + JWT)
 |------|-------------|
 | `get_sales` | Compact tickets: type, total, payments with names, lines as product/count/price with their subitems (modifiers, combo parts). `product` filters by name (case-insensitive substring) and keeps only matching lines (`total` stays the ticket total), `limit` keeps the first N tickets (oldest first), `full=true` returns raw web-app tickets. With `group_by` (`product`, `day`, `week`, `month`, `product,day`, `product,week`, `product,month`) it returns totals of closed sales (quantity, subQuantity, grossAmount, tickets) instead: 24 months take about a minute. `quantity` counts a product sold as a line, `subQuantity` as a subitem of another line; `grossAmount` is quantity × price of both (a line's price excludes its subitems) before ticket discounts, so not net revenue (use `get_sales_summary` for revenue). An `unresolved` count flags references FUDO did not include. One call stops after 15 minutes. Periods use the ticket creation time. Max range: 31 days of tickets, 1,100 days with `group_by`. |
 | `get_stock_movements` | Stock movements with product/ingredient names and `saleId`. `summary=true` returns totals per product or ingredient. |
-| `get_tips` | Tips: id, amount, payment type name, date, `saleId`. |
+| `get_tips` | Tips: id, amount, payment type name, date, `saleId`. The canceled tips are listed too, with `canceled`. |
 | `get_expenses` | Expenses with supplier, category and payments; every page is read. |
 | `get_cash_movements` | Cash in/out entries. |
 | `get_cash_counts` | End-of-day cash register closures: key totals and per-payment-type detail (`full=true` for every field). The period applies to the closing date, or to the opening date while a register is open. Optional `t1`/`t2`; last 30 days by default. |

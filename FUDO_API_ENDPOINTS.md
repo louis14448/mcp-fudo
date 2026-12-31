@@ -128,7 +128,9 @@ Lecture malgré le `POST` : FUDO calcule et n'enregistre rien.
   "createdAt": "and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)" } } } }
 ```
 
-**Réponse :** `data.attributes` = `{ "count": 3, "total": 4500.5 }`. Même résultat que la somme de `/v1alpha1/tips`.
+**Réponse :** `data.attributes` = `{ "count": 3, "total": 4500.5 }`. Les pourboires annulés
+ne sont pas comptés, alors que `/v1alpha1/tips` les liste (`canceled`) : même résultat que la somme de la
+liste sans eux. Période sans pourboire : 0.
 
 ---
 

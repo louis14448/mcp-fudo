@@ -14,7 +14,7 @@ func tipsDefs(client fudo.FudoClient) []Definition {
 	return []Definition{
 		{
 			Name:        "get_tips",
-			Description: "Pourboires : id, montant, moyen de paiement, date, saleId. Fenêtre max recommandée : 1 semaine.",
+			Description: "Pourboires : id, montant, moyen de paiement, date, saleId. Contient aussi les pourboires annulés (champ canceled), à exclure d'un total. Fenêtre max recommandée : 1 semaine.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
@@ -46,7 +46,7 @@ func tipsDefs(client fudo.FudoClient) []Definition {
 		},
 		{
 			Name:        "get_tips_summary",
-			Description: "Total et nombre de pourboires sur une période. OK sur longues périodes.",
+			Description: "Total et nombre de pourboires sur une période, sans les pourboires annulés. OK sur longues périodes.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
@@ -63,7 +63,8 @@ func tipsDefs(client fudo.FudoClient) []Definition {
 }
 
 // tipsSummary asks FUDO for the number and the total of the tips. The route is
-// a POST, but it only computes: it creates nothing.
+// a POST, but it only computes: it creates nothing. FUDO leaves the canceled
+// tips out (checked live 2026-12-31), while the list of tips has them.
 func tipsSummary(ctx context.Context, client fudo.FudoClient, filter string) (string, error) {
 	data, err := client.Post(ctx, v1Prefix+"/tips/summaries", map[string]any{
 		"data": map[string]any{
