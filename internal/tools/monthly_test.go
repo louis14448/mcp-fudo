@@ -18,6 +18,14 @@ import (
 	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
 
+// emptySummary passes for the answer of both routes, without sales or expenses.
+const emptySummary = `{"totals":[],"data":{"attributes":{"total":0}}}`
+
+// summaryFrom is an answer that tells which period it is for.
+func summaryFrom(day string) string {
+	return `{"from":"` + day + `","totals":[],"data":{"attributes":{"total":0}}}`
+}
+
 // period is the range of one FUDO request, as sent.
 type period struct{ from, to string }
 
@@ -36,7 +44,7 @@ func (f *monthlyFake) reply(day string, p period) ([]byte, error) {
 	if f.answer != nil {
 		return f.answer(day)
 	}
-	return []byte(`{"from":"` + day + `"}`), nil
+	return []byte(summaryFrom(day)), nil
 }
 
 func (f *monthlyFake) client() *mockClient {
@@ -117,11 +125,11 @@ func TestByMonth_yearHasTwelveMonthsAndThirteenRequests(t *testing.T) {
 			t.Errorf("%s: months = %v", tool, got)
 		}
 		for _, m := range a.Months {
-			if want := `{"from":"` + m.T1 + `"}`; string(m.Data) != want || m.Error != "" || m.Note != "" {
+			if want := summaryFrom(m.T1); string(m.Data) != want || m.Error != "" || m.Note != "" {
 				t.Errorf("%s %s: data %s, error %q, note %q", tool, m.Month, m.Data, m.Error, m.Note)
 			}
 		}
-		if string(a.Total) != `{"from":"2026-01-01"}` || a.TotalError != "" || a.MissingMonths != nil {
+		if string(a.Total) != summaryFrom("2026-01-01") || a.TotalError != "" || a.MissingMonths != nil {
 			t.Errorf("%s: total %s, %q, missing %v", tool, a.Total, a.TotalError, a.MissingMonths)
 		}
 		if len(f.periods) != 13 {
@@ -218,6 +226,8 @@ func TestByMonth_failedMonthIsNamedAndHasNoData(t *testing.T) {
 		"error":        func() ([]byte, error) { return nil, errors.New("fudo: HTTP 500") },
 		"empty answer": func() ([]byte, error) { return nil, nil },
 		"not JSON":     func() ([]byte, error) { return []byte("<html>"), nil },
+		"no summary":   func() ([]byte, error) { return []byte(`{"data":null}`), nil },
+		"no figure":    func() ([]byte, error) { return []byte(`{"totals":null,"data":{"attributes":{}}}`), nil },
 		"null":         func() ([]byte, error) { return []byte(" null\n"), nil },
 	} {
 		for _, tool := range monthlyTools {
@@ -225,7 +235,7 @@ func TestByMonth_failedMonthIsNamedAndHasNoData(t *testing.T) {
 				if day == "2026-02-01" {
 					return bad()
 				}
-				return []byte(`{"ok":1}`), nil
+				return []byte(emptySummary), nil
 			}}
 			a := callMonthly(t, f.client(), tool, "2026-01-01", "2026-03-31")
 			if len(a.Months) != 3 || a.Months[1].Error == "" || a.Months[1].Data != nil {
@@ -247,7 +257,7 @@ func TestByMonth_failedTotalIsNamed(t *testing.T) {
 		if n.Add(1) == 3 { // the total is the last request
 			return nil, errors.New("fudo: HTTP 500")
 		}
-		return []byte(`{}`), nil
+		return []byte(emptySummary), nil
 	}}
 	monthConcurrencyForTest(t, 1)
 	a := callMonthly(t, f.client(), "get_sales_summary", "2026-01-01", "2026-02-28")
@@ -287,7 +297,7 @@ func TestByMonth_rateLimitStopsNewRequests(t *testing.T) {
 			if day == "2026-03-01" {
 				return nil, stop
 			}
-			return []byte(`{}`), nil
+			return []byte(emptySummary), nil
 		}}
 		a := callMonthly(t, f.client(), "get_expenses_summary", "2026-01-01", "2026-12-31")
 		if len(f.periods) != 3 {
@@ -326,7 +336,7 @@ func TestByMonth_twoFailuresDoNotStopTheOtherMonths(t *testing.T) {
 		if day == "2026-02-01" || day == "2026-03-01" {
 			return nil, errors.New("fudo: HTTP 500")
 		}
-		return []byte(`{}`), nil
+		return []byte(emptySummary), nil
 	}}
 	a := callMonthly(t, f.client(), "get_sales_summary", "2026-01-01", "2026-12-31")
 	if len(f.periods) != 13 || !reflect.DeepEqual(a.MissingMonths, []string{"2026-02", "2026-03"}) || a.Total == nil {
@@ -361,7 +371,7 @@ func TestByMonth_boundedConcurrency(t *testing.T) {
 			}
 		}
 		time.Sleep(5 * time.Millisecond)
-		return []byte(`{}`), nil
+		return []byte(emptySummary), nil
 	}}
 	callMonthly(t, f.client(), "get_sales_summary", "2025-01-01", "2026-12-31")
 	if highest.Load() > 3 {
@@ -397,7 +407,7 @@ func TestByMonth_passesDateTypeOn(t *testing.T) {
 		if q.Get("dateType") != "m" || q.Get("dc") != "0" {
 			t.Errorf("query = %v", q)
 		}
-		return []byte(`{}`), nil
+		return []byte(emptySummary), nil
 	}}
 	args := map[string]any{"t1": "2026-01-01", "t2": "2026-02-28", "group_by": "month", "date_type": "m"}
 	if _, err := toolNamed(t, All(client), "get_sales_summary").Handler(context.Background(), args); err != nil {
@@ -424,7 +434,7 @@ func TestByMonth_deadlineOfTheRun(t *testing.T) {
 			return
 		}
 		if strings.HasPrefix(r.URL.Query().Get("t1"), "2026-01") {
-			_, _ = w.Write([]byte(`{}`))
+			_, _ = w.Write([]byte(emptySummary))
 			return
 		}
 		select {
@@ -462,7 +472,7 @@ func TestByMonth_noRequestAfterCancellation(t *testing.T) {
 	monthConcurrencyForTest(t, 1)
 	args := map[string]any{"t1": "2026-01-01", "t2": "2026-12-31", "group_by": "month"}
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &monthlyFake{answer: func(string) ([]byte, error) { cancel(); return []byte(`{}`), nil }}
+	f := &monthlyFake{answer: func(string) ([]byte, error) { cancel(); return []byte(emptySummary), nil }}
 	for want := 1; want <= 2; want++ { // the second call starts already cancelled
 		_, err := toolNamed(t, All(f.client()), "get_sales_summary").Handler(ctx, args)
 		if !errors.Is(err, context.Canceled) || len(f.periods) != 1 {

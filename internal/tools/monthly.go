@@ -211,16 +211,31 @@ func fetchSpans(ctx context.Context, spans []monthSpan, fetch summaryFetch) (dat
 	return data, errs, stop
 }
 
-// fetchSpan runs one fetch. An answer that is not JSON is an error, so that it
+// fetchSpan runs one fetch. An answer without a summary is an error, so that it
 // is not taken for a month without sales.
 func fetchSpan(ctx context.Context, s monthSpan, fetch summaryFetch) (json.RawMessage, error) {
 	raw, err := fetch(ctx, s.T1, s.T2)
 	if err != nil {
 		return nil, err
 	}
-	raw = bytes.TrimSpace(raw)
-	if !json.Valid(raw) || bytes.Equal(raw, []byte("null")) {
-		return nil, errors.New("FUDO gave no readable answer")
+	if !hasSummary(raw) {
+		return nil, errors.New("FUDO gave an answer without a summary")
 	}
-	return raw, nil
+	return bytes.TrimSpace(raw), nil
+}
+
+// hasSummary tells whether raw holds the main figure of a summary: totals for
+// the sales, data.attributes.total for the expenses. It can be empty or zero.
+func hasSummary(raw []byte) bool {
+	var doc struct {
+		Totals []json.RawMessage `json:"totals"`
+		Data   struct {
+			Attributes map[string]json.RawMessage `json:"attributes"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return false
+	}
+	_, expenses := doc.Data.Attributes["total"]
+	return doc.Totals != nil || expenses
 }
