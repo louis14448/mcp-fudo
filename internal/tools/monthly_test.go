@@ -299,6 +299,56 @@ func TestByMonth_rateLimitStopsNewRequests(t *testing.T) {
 	}
 }
 
+// The client gives a refused login as a plain error: the count of failures must
+// stop the call, or each month would try the login again.
+func TestByMonth_refusedLoginIsNotRepeatedForEachMonth(t *testing.T) {
+	var logins atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/authenticate" {
+			t.Errorf("request %s without a login", r.URL.Path)
+		}
+		logins.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	client := fudo.New(srv.URL, "u", "p", 5*time.Second)
+	_, err := toolNamed(t, All(client), "get_sales_summary").Handler(context.Background(), map[string]any{"t1": "2025-01-01", "t2": "2026-12-31", "group_by": "month"})
+	if err == nil || !strings.Contains(err.Error(), "authenticate returned 401") {
+		t.Errorf("err = %v", err)
+	}
+	if most := int64(maxMonthFailures + monthConcurrency - 1); logins.Load() > most {
+		t.Errorf("%d logins, want at most %d", logins.Load(), most)
+	}
+}
+
+func TestByMonth_twoFailuresDoNotStopTheOtherMonths(t *testing.T) {
+	f := &monthlyFake{answer: func(day string) ([]byte, error) {
+		if day == "2026-02-01" || day == "2026-03-01" {
+			return nil, errors.New("fudo: HTTP 500")
+		}
+		return []byte(`{}`), nil
+	}}
+	a := callMonthly(t, f.client(), "get_sales_summary", "2026-01-01", "2026-12-31")
+	if len(f.periods) != 13 || !reflect.DeepEqual(a.MissingMonths, []string{"2026-02", "2026-03"}) || a.Total == nil {
+		t.Errorf("%d requests, missing %v, total %s", len(f.periods), a.MissingMonths, a.Total)
+	}
+}
+
+// The caller must see the error that stopped the call, not the first one.
+func TestByMonth_allMonthsFailedNamesTheErrorThatStopped(t *testing.T) {
+	monthConcurrencyForTest(t, 1)
+	f := &monthlyFake{answer: func(day string) ([]byte, error) {
+		if day == "2026-01-01" {
+			return nil, errors.New("fudo: HTTP 500")
+		}
+		return nil, &fudo.RateLimitError{}
+	}}
+	_, err := toolNamed(t, All(f.client()), "get_sales_summary").Handler(context.Background(), map[string]any{"t1": "2026-01-01", "t2": "2026-06-30", "group_by": "month"})
+	if !errors.Is(err, fudo.ErrRateLimit) {
+		t.Errorf("err = %v, want the rate limit", err)
+	}
+}
+
 func TestByMonth_boundedConcurrency(t *testing.T) {
 	var running, highest atomic.Int64
 	f := &monthlyFake{answer: func(string) ([]byte, error) {

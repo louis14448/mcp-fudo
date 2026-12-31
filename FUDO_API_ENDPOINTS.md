@@ -425,7 +425,7 @@ Content-Type: application/json
 }
 ```
 
-**Réponse :** `data.attributes` = `{ "count": 12, "total": 150000, "unpaidTotal": 20000 }`.
+**Réponse :** `data.attributes` = `{ "count": 12, "total": 150000, "unpaidTotal": 20000 }`. `data.id` change à chaque appel, même identique.
 
 L'outil `get_expenses_summary` avec `group_by=month` envoie une requête par mois, plus une pour le total.
 

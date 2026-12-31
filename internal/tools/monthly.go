@@ -20,6 +20,11 @@ const maxMonths = 24
 // monthConcurrency is how many months are requested at the same time.
 var monthConcurrency = 3
 
+// maxMonthFailures is how many failed requests stop a grouped call. It bounds
+// the login attempts when FUDO refuses the login, and the time lost when FUDO
+// is down.
+const maxMonthFailures = 3
+
 // Notes of a month that is not a whole, finished month.
 const (
 	noteCut        = "partial month: only the days from t1 to t2"
@@ -123,7 +128,7 @@ func summaryByMonth(ctx context.Context, t1, t2 string, fetch summaryFetch) (str
 	if len(spans) > 1 {
 		requests = append(spans[:len(spans):len(spans)], monthSpan{T1: t1, T2: t2})
 	}
-	data, errs := fetchSpans(ctx, requests, fetch)
+	data, errs, stop := fetchSpans(ctx, requests, fetch)
 	if ctx.Err() != nil && errors.Join(errs...) != nil {
 		return "", ctx.Err()
 	}
@@ -137,7 +142,10 @@ func summaryByMonth(ctx context.Context, t1, t2 string, fetch summaryFetch) (str
 		}
 	}
 	if len(answer.MissingMonths) == len(spans) {
-		return "", fmt.Errorf("no month could be read: %w", errs[0])
+		if stop == nil {
+			stop = errs[0]
+		}
+		return "", fmt.Errorf("no month could be read: %w", stop)
 	}
 	last := len(requests) - 1
 	answer.Total = data[last]
@@ -152,15 +160,16 @@ func summaryByMonth(ctx context.Context, t1, t2 string, fetch summaryFetch) (str
 }
 
 // fetchSpans runs one fetch per span, monthConcurrency at a time. data[i] or
-// errs[i] is set for every span i. After a rate limit, which the client has
-// already waited for, or a refused login, no new fetch starts.
-func fetchSpans(ctx context.Context, spans []monthSpan, fetch summaryFetch) (data []json.RawMessage, errs []error) {
+// errs[i] is set for every span i. No new fetch starts after a rate limit,
+// which the client has already waited for, a refused token or maxMonthFailures
+// failures: stop is then the error that ended the work.
+func fetchSpans(ctx context.Context, spans []monthSpan, fetch summaryFetch) (data []json.RawMessage, errs []error, stop error) {
 	data, errs = make([]json.RawMessage, len(spans)), make([]error, len(spans))
 	var (
-		mu   sync.Mutex // guards next and stop
-		next int
-		stop error
-		wg   sync.WaitGroup
+		mu       sync.Mutex // guards next, failures and stop
+		next     int
+		failures int
+		wg       sync.WaitGroup
 	)
 	for range min(monthConcurrency, len(spans)) {
 		wg.Go(func() {
@@ -176,26 +185,33 @@ func fetchSpans(ctx context.Context, spans []monthSpan, fetch summaryFetch) (dat
 					errs[i] = fmt.Errorf("not requested, an earlier request failed: %w", stopped)
 					continue
 				}
-				raw, err := fetch(ctx, spans[i].T1, spans[i].T2)
-				if err == nil {
-					raw = bytes.TrimSpace(raw)
-					if !json.Valid(raw) || bytes.Equal(raw, []byte("null")) {
-						err = errors.New("FUDO gave no readable answer")
-					}
-				}
-				if err == nil {
-					data[i] = raw
-					continue
-				}
-				errs[i] = err
-				if ctx.Err() != nil || errors.Is(err, fudo.ErrRateLimit) || errors.Is(err, fudo.ErrUnauthorized) {
+				data[i], errs[i] = fetchSpan(ctx, spans[i], fetch)
+				if err := errs[i]; err != nil {
+					final := ctx.Err() != nil || errors.Is(err, fudo.ErrRateLimit) || errors.Is(err, fudo.ErrUnauthorized)
 					mu.Lock()
-					stop = err
+					failures++
+					if stop == nil && (final || failures >= maxMonthFailures) {
+						stop = err
+					}
 					mu.Unlock()
 				}
 			}
 		})
 	}
 	wg.Wait()
-	return data, errs
+	return data, errs, stop
+}
+
+// fetchSpan runs one fetch. An answer that is not JSON is an error, so that it
+// is not taken for a month without sales.
+func fetchSpan(ctx context.Context, s monthSpan, fetch summaryFetch) (json.RawMessage, error) {
+	raw, err := fetch(ctx, s.T1, s.T2)
+	if err != nil {
+		return nil, err
+	}
+	raw = bytes.TrimSpace(raw)
+	if !json.Valid(raw) || bytes.Equal(raw, []byte("null")) {
+		return nil, errors.New("FUDO gave no readable answer")
+	}
+	return raw, nil
 }
