@@ -7,7 +7,10 @@ const bottom = 30;
 const rowsBelow = 520; // px, columns are too narrow under it
 
 // Texts are measured to be placed: the font must be there first.
-export const fontReady = document.fonts.load("13px Inter").catch(() => {});
+export const fontReady = Promise.race([
+  document.fonts.load("13px Inter").catch(() => {}),
+  new Promise((done) => setTimeout(done, 1000)), // a slow font must not hold a report
+]);
 
 export function el(tag, className, text) {
   const e = document.createElement(tag);
@@ -101,7 +104,10 @@ export function chart(plot, heading, say) {
     select(Math.max(0, Math.min(plot.labels.length - 1, current + move)));
     const [x, y] = drawing.point(current);
     let corner = drawing.svg.getBoundingClientRect();
-    if (corner.top + y < 60 || corner.top + y > innerHeight - 60) {
+    // The top bar and the question cover the ends of the window.
+    const from = document.getElementById("top").getBoundingClientRect().bottom + 8;
+    const to = Math.min(innerHeight - 60, document.getElementById("form").getBoundingClientRect().top - 24);
+    if (corner.top + y < from || corner.top + y > to) {
       keepUntil = performance.now() + 200;
       scrollBy(0, corner.top + y - innerHeight / 2);
       corner = drawing.svg.getBoundingClientRect();

@@ -1,5 +1,6 @@
 /* The look is described in DESIGN.md of the project notes: black, white and
    greys; color only for a failure and from the third series of a chart. */
+/* inter.woff2: inter-latin-wght-normal of @fontsource-variable/inter 6.0.2. */
 @font-face { font-family: Inter; font-weight: 100 900; font-display: swap; src: url("/static/inter.woff2") format("woff2"); }
 :root {
   color-scheme: light dark;
@@ -9,7 +10,7 @@
   --s1: var(--ink); --s2: light-dark(#8f8f8f, #7d7d7d); --s3: light-dark(#1f6fd6, #338ced);
   --s4: light-dark(#d4540f, #e76624); --s5: light-dark(#00956f, #00a888); --s6: light-dark(#a86f00, #d28e05);
   /* What sticks to the window must not cover the focus. */
-  scroll-padding: 72px 0 110px;
+  scroll-padding: 120px 0 100px;
 }
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; }
@@ -91,9 +92,10 @@ main[data-view=home] .actions { margin-top: 6px; margin-left: -4px; }
 #examples button:enabled:hover { background: var(--side); color: var(--ink); }
 
 main[data-view=report] #form { position: sticky; z-index: 1; bottom: 16px; display: flex; align-items: flex-end; gap: 8px; margin-top: auto; margin-bottom: 16px; padding: 8px 8px 8px 18px; box-shadow: 0 20px 0 4px var(--page); } /* the shadow hides what scrolls under it */
-main[data-view=report] #question { flex: 1; min-width: 0; max-height: 30vh; margin: 8px 0; }
+main[data-view=report] #question { flex: 1; min-width: 0; max-height: 24px; margin: 8px 0; } /* one line, more while writing */
+main[data-view=report] #question:focus { max-height: 30vh; }
 @supports not (field-sizing: content) {
-  main[data-view=report] #question:not(:placeholder-shown) { height: 72px; }
+  main[data-view=report] #question:focus:not(:placeholder-shown) { height: 72px; }
 }
 
 #message, .banner { padding: 12px 16px; border: 1px solid var(--ink); border-radius: 10px; text-align: left; }

@@ -15,6 +15,7 @@ let asked = false; // a run was accepted and its end was not seen yet
 let runs = 0; // runs seen since the page was loaded
 let missed = false; // the live events were cut: something may have ended meanwhile
 let follow = false; // the keyboard goes from the question, then hidden, to the progress
+let inProgress = false; // the keyboard was last in the progress view
 let atHome = false; // the start screen was asked for during a run
 let ready = null; // a finished report that waits for a click
 let failure = null; // {text, detail, kind} of the last run without a report
@@ -130,8 +131,13 @@ function goHome(event) {
 $("brand").addEventListener("click", goHome);
 $("new").addEventListener("click", goHome);
 
-addEventListener("hashchange", show);
-addEventListener("popstate", show);
+function moved() {
+  closePane();
+  show();
+}
+addEventListener("hashchange", moved);
+addEventListener("popstate", moved);
+addEventListener("focusin", (event) => { inProgress = $("progress").contains(event.target); });
 
 const toTop = () => scrollTo(0, 0);
 
@@ -221,7 +227,11 @@ const failed = (text, detail = "") => ({ text, detail, kind: "failed" });
 // ended handles the end of a run that this page followed.
 function ended() {
   asked = false;
+  // The view that holds the keyboard goes away: the keyboard goes on with the
+  // report or the question.
+  const move = inProgress && !$("progress").hidden;
   if (state.report) {
+    if (move) focusNext = true;
     say("Rapport prêt : " + state.report.title);
     if (openName()) {
       ready = state.report;
@@ -236,6 +246,10 @@ function ended() {
     say(failure.text);
   }
   atHome = false;
+  if (move && !state.report) {
+    show();
+    $("question").focus();
+  }
 }
 
 function noReport() {
@@ -307,8 +321,8 @@ $("form").addEventListener("submit", async (event) => {
     failure = failed(error);
     say(error);
   } else {
-    follow = true;
     asked = runs === before; // else the live events were faster
+    follow = asked || busy();
     if (asked || busy()) {
       atHome = false;
       leaveReport();
@@ -329,8 +343,7 @@ $("stop").addEventListener("click", async () => {
   $("stop").disabled = true;
   const error = await post("/api/stop");
   if (error) {
-    $("offline").textContent = error;
-    $("offline").hidden = false;
+    showOffline(error);
     $("stop").disabled = false;
   }
 });
@@ -488,6 +501,13 @@ async function offlineReason() {
   }
 }
 
+// Each new try gives the same text: it is told once.
+function showOffline(text) {
+  if ($("offline").hidden || $("offline").textContent !== text) say(text);
+  $("offline").textContent = text;
+  $("offline").hidden = false;
+}
+
 // connect follows the live events. A refused EventSource never tries again on
 // its own, so this does: a tab left open works again once a new link is used.
 function connect() {
@@ -497,8 +517,7 @@ function connect() {
   events.onerror = async () => {
     events.close();
     missed = true;
-    $("offline").textContent = await offlineReason();
-    $("offline").hidden = false;
+    showOffline(await offlineReason());
     setTimeout(connect, retryDelay);
   };
 }

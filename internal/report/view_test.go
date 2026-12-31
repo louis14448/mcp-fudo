@@ -126,6 +126,9 @@ func TestView_Plot(t *testing.T) {
 					}
 					continue
 				}
+				if series.Short[i] != formatShort(*value, s.Unit) {
+					t.Errorf("%s: %v written %q", s.Heading, *value, series.Short[i])
+				}
 				if *value < lo || *value > hi {
 					t.Errorf("%s: %v is outside the axis %v to %v", s.Heading, *value, lo, hi)
 				}

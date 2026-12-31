@@ -11,6 +11,8 @@
 <script type="module" src="/static/app.js"></script>
 </head>
 <body data-remedy="{{.Remedy}}">
+<p id="announce" class="unseen" role="status"></p>
+
 <aside id="pane">
 <div class="pane-head">
   <a id="brand" href="/">FUDO Rapports</a>
@@ -29,16 +31,14 @@
 </aside>
 <div id="shade"></div>
 
-<main>
-<p id="announce" class="unseen" role="status"></p>
-
+<main data-view="home">
 <div id="top">
   <div class="bar">
     <button id="pane-open" class="icon" type="button" aria-label="Rapports" aria-controls="pane" aria-expanded="false"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h12"/></svg></button>
     <span id="crumb" aria-hidden="true"></span>
     <span id="files"></span>
   </div>
-  <p id="offline" class="notice" role="status" hidden></p>
+  <p id="offline" class="notice" hidden></p>
   <div id="notice" class="notice" hidden>
     <p><span id="notice-text"></span> <span id="notice-clock"></span></p>
     <button id="notice-open" type="button"></button>
