@@ -138,10 +138,10 @@ func TestGetExpensesSummary_postsCorrectBody(t *testing.T) {
 }
 
 func TestGetExpenses_inclusiveFilterAndPayments(t *testing.T) {
-	var filter string
+	var got url.Values
 	mock := &mockClient{
 		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
-			filter = params.Get("filter[createdAt]")
+			got = params
 			return []byte(expensesFixture), nil
 		},
 	}
@@ -150,9 +150,12 @@ func TestGetExpenses_inclusiveFilterAndPayments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handler() error = %v", err)
 	}
-	// createdAt has second precision: the last second of 2026-05-31 in Santiago.
-	if want := "and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)"; filter != want {
-		t.Errorf("filter[createdAt] = %q, want %q", filter, want)
+	// The date of the expense is a plain day, without a time zone.
+	if want := "and(gte.2026-05-01,lte.2026-05-31)"; got.Get("filter[date]") != want {
+		t.Errorf("filter[date] = %q, want %q", got.Get("filter[date]"), want)
+	}
+	if got.Has("filter[createdAt]") {
+		t.Error("the entry date must not filter the expenses")
 	}
 	var items []map[string]any
 	if err := json.Unmarshal([]byte(result), &items); err != nil {
@@ -178,7 +181,21 @@ func TestGetExpensesSummary_inclusiveFilter(t *testing.T) {
 		t.Fatalf("Handler() error = %v", err)
 	}
 	filter := body["data"].(map[string]any)["attributes"].(map[string]any)["filter"].(map[string]any)
-	if want := "and(gte.2026-12-01T03:00:00Z,lte.2027-01-01T02:59:59Z)"; filter["createdAt"] != want {
-		t.Errorf("createdAt = %v, want %q", filter["createdAt"], want)
+	if want := "and(gte.2026-12-01,lte.2026-12-31)"; filter["date"] != want {
+		t.Errorf("date = %v, want %q", filter["date"], want)
+	}
+	if filter["createdAt"] != nil {
+		t.Error("the entry date must not filter the summary")
+	}
+}
+
+func TestGetExpenses_refusesBadDates(t *testing.T) {
+	for _, name := range []string{"get_expenses", "get_expenses_summary"} {
+		def := findDef(expensesDefs(&mockClient{}), name)
+		for _, dates := range [][2]string{{"2026-05-31", "2026-05-01"}, {"31/05/2026", "2026-06-01"}} {
+			if _, err := def.Handler(context.Background(), map[string]any{"t1": dates[0], "t2": dates[1]}); err == nil {
+				t.Errorf("%s(%s, %s): expected an error", name, dates[0], dates[1])
+			}
+		}
 	}
 }

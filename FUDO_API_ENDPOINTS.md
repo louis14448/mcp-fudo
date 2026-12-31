@@ -335,7 +335,7 @@ Sans `fields`, la réponse ne contient que les ids.
 
 ```
 GET /v1alpha1/expenses/?sort=-createdAt
-  &filter[createdAt]=and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)
+  &filter[date]=and(gte.2026-05-01,lte.2026-05-31)
   &page[size]=500&page[after]=
   &fields[expense]=amount,canceled,createdAt,date,expenseCategory,provider,description,dueDate,paymentDate,paymentMethod,status,payments,recurringExpense
   &fields[provider]=name
@@ -349,7 +349,9 @@ GET /v1alpha1/expenses/?sort=-createdAt
 **Paramètres :**
 
 - `page[size]` / `page[after]` : pagination par curseur (voir les règles communes)
-- `filter[createdAt]` : format `and(gte.DATE,lte.DATE)` en UTC, **sans millisecondes** (sinon 400)
+- `filter[date]` : date de la dépense, format `and(gte.YYYY-MM-DD,lte.YYYY-MM-DD)`, sans heure. Utilisé par les outils.
+- `filter[createdAt]` : date de saisie dans FUDO, format `and(gte.DATE,lte.DATE)` en UTC, **sans millisecondes** (sinon 400)
+- `filter[dueDate]` : date d'échéance, même format que `filter[date]`
 - `include` : ressources liées à embarquer dans la réponse
 
 **Réponse (format JSON:API) :**
@@ -403,7 +405,7 @@ Content-Type: application/json
     "type": "ExpensesSummary",
     "attributes": {
       "filter": {
-        "createdAt": "and(gte.2026-05-01T04:00:00Z,lte.2026-06-01T03:59:59Z)",
+        "date": "and(gte.2026-05-01,lte.2026-05-31)",
         "dueDate": "and(gte.2019-12-31,lte.2026-05-27)",
         "canceled": "neq.true",
         "status": "eq.UNPAID"
