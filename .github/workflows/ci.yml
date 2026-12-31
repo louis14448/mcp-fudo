@@ -53,15 +53,33 @@ jobs:
       - name: Check its MCP answers
         run: .github/smoke-test.sh mcp-fudo:test
 
+  image-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the web image, without publishing it
+        run: docker build --target web --tag mcp-fudo-web:test .
+      - name: Check who gets in and print a report
+        run: .github/smoke-test-web.sh mcp-fudo-web:test
+
   publish:
-    needs: [test, image]
+    needs: [test, image, image-web]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # One publication at a time per branch: the check of the head of main below
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: mcp-fudo, target: server }
+          - { image: mcp-fudo-web, target: web }
+    # One publication at a time per image and branch: the check of the head of main below
     # stays true until this job has pushed.
     concurrency:
-      group: publish-${{ github.ref }}
+      group: publish-${{ matrix.image }}-${{ github.ref }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -85,7 +103,7 @@ jobs:
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
-          images: ghcr.io/louis14448/mcp-fudo
+          images: ghcr.io/louis14448/${{ matrix.image }}
           flavor: latest=false
           tags: |
             type=raw,value=latest,enable=${{ steps.main.outputs.latest }}
@@ -99,6 +117,7 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          target: ${{ matrix.target }}
           push: true
           # The Docker engine of the runner builds the image; it makes no attestations.
           provenance: false
