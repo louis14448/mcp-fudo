@@ -38,6 +38,8 @@ type WebConfig struct {
 
 	// Warnings lists the values that were replaced by their default.
 	Warnings []string
+	// InvalidServer lists those of the four settings of a server.
+	InvalidServer []string
 }
 
 // DefaultWeb returns the settings used when config.yml has no web: section.
@@ -81,13 +83,16 @@ func (w *WebConfig) UnmarshalYAML(node *yaml.Node) error {
 	readField(w, fields, "max_usd", &w.MaxUSD, true, func(v float64) bool { return positive(v, maxUSD) })
 	readField(w, fields, "max_tool_calls", &w.MaxToolCalls, true, func(v int) bool { return v > 0 && v <= maxToolCalls })
 	readField(w, fields, "max_minutes", &w.MaxMinutes, true, func(v float64) bool { return positive(v, maxMinutes) })
-	// A mistake below leaves the setting empty, which opens nothing.
+	// A mistake below leaves the setting empty and is told apart: the web app
+	// must not start with another access rule than the one asked for.
+	before := len(w.Warnings)
 	readField(w, fields, "listen", &w.Listen, false, isSocket)
 	readField(w, fields, "public_origin", &w.PublicOrigin, false, isHTTPSOrigin)
 	readField(w, fields, "tailscale_user", &w.TailscaleUser, false, func(v string) bool {
 		return v != "" && !strings.ContainsFunc(v, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) })
 	})
 	readField(w, fields, "claude_token_file", &w.ClaudeTokenFile, false, notBlank)
+	w.InvalidServer = append(w.InvalidServer, w.Warnings[before:]...)
 	return nil
 }
 

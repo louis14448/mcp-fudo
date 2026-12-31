@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/louisbiancherin/mcp-fudo/internal/config"
@@ -90,11 +91,12 @@ func TestNewApp_BehindTailscale(t *testing.T) {
 // The identity header is only worth something on the socket.
 func TestNewApp_RefusesAnOpenIdentity(t *testing.T) {
 	for name, change := range map[string]func(*config.WebConfig){
-		"user on a port":         func(w *config.WebConfig) { w.Listen, w.PublicOrigin = "", "" },
+		"user only":              func(w *config.WebConfig) { w.Listen, w.PublicOrigin = "", "" },
 		"user, origin on a port": func(w *config.WebConfig) { w.Listen = "" },
 		"user without origin":    func(w *config.WebConfig) { w.PublicOrigin = "" },
 		"origin on a port":       func(w *config.WebConfig) { w.Listen, w.TailscaleUser = "", "" },
-		"socket without origin":  func(w *config.WebConfig) { w.PublicOrigin, w.TailscaleUser = "", "" },
+		"no user":                func(w *config.WebConfig) { w.TailscaleUser = "" },
+		"socket only":            func(w *config.WebConfig) { w.PublicOrigin, w.TailscaleUser = "", "" },
 	} {
 		w := served()
 		w.ReportsDir = t.TempDir()
@@ -106,8 +108,28 @@ func TestNewApp_RefusesAnOpenIdentity(t *testing.T) {
 	}
 }
 
+func privateDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestListen_FolderOpenToOthers(t *testing.T) {
+	dir := privateDir(t)
+	if err := os.Chmod(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := listen("unix:" + filepath.Join(dir, "web.sock")); err == nil {
+		_ = l.Close()
+		t.Error("accepted")
+	}
+}
+
 func TestListen_Socket(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "web.sock")
+	path := filepath.Join(privateDir(t), "web.sock")
 	first, err := listen("unix:" + path)
 	if err != nil {
 		t.Fatal(err)
@@ -137,24 +159,38 @@ func TestListen_Socket(t *testing.T) {
 	}
 }
 
+// The real app, then the same without its identity check.
 func TestHealth(t *testing.T) {
-	address := "unix:" + filepath.Join(t.TempDir(), "web.sock")
-	if health(address) == nil {
+	const origin = "https://host.example.ts.net:8443"
+	address := "unix:" + filepath.Join(privateDir(t), "web.sock")
+	if health(address, origin) == nil {
 		t.Error("healthy without a server")
 	}
+	w := served()
+	w.ReportsDir = t.TempDir()
+	app, _, err := newApp(w, "/c/config.yml", "/c/bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
 	l, err := listen(address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := http.StatusForbidden
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) })}
+	var open atomic.Bool
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if open.Load() {
+			r.Header.Set("Tailscale-User-Login", "owner@example.com")
+		}
+		app.ServeHTTP(w, r)
+	})}
 	go func() { _ = server.Serve(l) }()
 	defer func() { _ = server.Close() }()
-	if err := health(address); err != nil {
+	if err := health(address, origin); err != nil {
 		t.Errorf("health = %v", err)
 	}
-	code = http.StatusOK // lets in a request without identity
-	if health(address) == nil {
+	open.Store(true)
+	if health(address, origin) == nil {
 		t.Error("healthy although the door is open")
 	}
 }

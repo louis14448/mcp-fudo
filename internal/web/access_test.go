@@ -19,8 +19,7 @@ const (
 	owner        = "owner@example.com"
 )
 
-// newServedApp is the app behind tailscale serve, let in by link or, with a
-// user, by identity.
+// newServedApp is the app behind tailscale serve.
 func newServedApp(t *testing.T, user string) (*App, *fakeEngine) {
 	t.Helper()
 	fake := &fakeEngine{results: make(chan engine.Result, 1)}
@@ -134,22 +133,16 @@ func TestIdentity_NoLink(t *testing.T) {
 	}
 }
 
-func TestServed_LinkWithoutUser(t *testing.T) {
+// The settings do not allow this; the guard must not count on it.
+func TestServed_WithoutUserNobodyGetsIn(t *testing.T) {
 	app, _ := newServedApp(t, "")
-	if res := served(app, "GET", "/", "", nil); res.StatusCode != http.StatusForbidden {
-		t.Errorf("an identity nobody asked for lets in: %d", res.StatusCode)
+	for _, login := range []string{"", owner} {
+		if res := served(app, "GET", "/", "", set("Tailscale-User-Login", login)); res.StatusCode != http.StatusForbidden {
+			t.Errorf("login %q = %d, want 403", login, res.StatusCode)
+		}
 	}
-	path, found := strings.CutPrefix(app.NewLink(), publicOrigin)
-	if !found {
-		t.Fatal("the link does not use the public origin")
-	}
-	res := served(app, "GET", path, "", nil)
-	c := res.Cookies()
-	if res.StatusCode != http.StatusSeeOther || len(c) != 1 || !c[0].Secure || !c[0].HttpOnly {
-		t.Fatalf("status %d, cookies %+v", res.StatusCode, c)
-	}
-	if res := served(app, "GET", "/", "", func(r *http.Request) { r.AddCookie(c[0]) }); res.StatusCode != http.StatusOK {
-		t.Errorf("with the cookie = %d", res.StatusCode)
+	if app.NewLink() != "" {
+		t.Error("a link was made")
 	}
 }
 

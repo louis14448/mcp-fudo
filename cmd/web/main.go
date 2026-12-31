@@ -63,6 +63,9 @@ func run(configFlag string, openBrowser, check bool) error {
 	if err != nil {
 		return fmt.Errorf("lecture de %s : %w", configPath, err)
 	}
+	if len(cfg.Web.InvalidServer) > 0 {
+		return fmt.Errorf("réglage à corriger dans %s : %s", configPath, strings.Join(cfg.Web.InvalidServer, " ; "))
+	}
 	for _, w := range cfg.Web.Warnings {
 		slog.Warn(w)
 	}
@@ -73,7 +76,7 @@ func run(configFlag string, openBrowser, check bool) error {
 
 	if check {
 		app.Close()
-		return health(address)
+		return health(address, cfg.Web.PublicOrigin)
 	}
 
 	listener, err := listen(address)
@@ -85,7 +88,8 @@ func run(configFlag string, openBrowser, check bool) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
-	server := &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second,
+		DisableGeneralOptionsHandler: true} // the guard sees every request
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 
@@ -96,7 +100,7 @@ func run(configFlag string, openBrowser, check bool) error {
 			browse(link)
 		}
 	}
-	if cfg.Web.TailscaleUser != "" {
+	if cfg.Web.PublicOrigin != "" {
 		fmt.Println("Ouvre", cfg.Web.PublicOrigin, "depuis un appareil de ton compte Tailscale. Ctrl+C : arrêter l'application.")
 	} else {
 		show()
@@ -123,8 +127,8 @@ func run(configFlag string, openBrowser, check bool) error {
 // 127.0.0.1:port or unix:/path.
 func newApp(w config.WebConfig, configPath, binDir string) (*web.App, string, error) {
 	// On a port, any program of this computer could write the identity header.
-	if (w.Listen == "") != (w.PublicOrigin == "") || w.TailscaleUser != "" && w.Listen == "" {
-		return nil, "", errors.New("web.listen et web.public_origin vont ensemble dans config.yml, et web.tailscale_user demande les deux")
+	if (w.Listen == "") != (w.PublicOrigin == "") || (w.Listen == "") != (w.TailscaleUser == "") {
+		return nil, "", errors.New("web.listen, web.public_origin et web.tailscale_user vont ensemble dans config.yml : donne les trois ou aucun")
 	}
 	claude, err := config.Command(w.ClaudeCommand)
 	if err != nil {
@@ -177,6 +181,12 @@ func listen(address string) (net.Listener, error) {
 	if network != "unix" {
 		return net.Listen(network, name)
 	}
+	// Whoever can write in the folder can put another socket in its place.
+	if dir, err := os.Stat(filepath.Dir(name)); err != nil {
+		return nil, err
+	} else if dir.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("le dossier %s est ouvert à d'autres comptes. Protège-le : chmod 700", filepath.Dir(name))
+	}
 	if info, err := os.Lstat(name); err == nil && info.Mode().Type() == fs.ModeSocket {
 		conn, err := net.Dial(network, name)
 		if err == nil {
@@ -193,8 +203,9 @@ func listen(address string) (net.Listener, error) {
 	return net.Listen(network, name)
 }
 
-// health checks that the app answers and refuses a request without identity.
-func health(address string) error {
+// health checks that the app answers, and that it refuses a request that is
+// right in all but the identity, or the cookie.
+func health(address, publicOrigin string) error {
 	network, name := split(address)
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -202,7 +213,18 @@ func health(address string) error {
 		},
 		DisableKeepAlives: true,
 	}}
-	res, err := client.Get("http://localhost/")
+	target := "http://" + address + "/"
+	if network == "unix" {
+		target = "http://localhost/"
+	}
+	req, err := http.NewRequest(http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	if publicOrigin != "" {
+		req.Header.Set("X-Forwarded-Host", strings.TrimPrefix(publicOrigin, "https://"))
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return err
 	}

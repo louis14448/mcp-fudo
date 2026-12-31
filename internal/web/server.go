@@ -53,7 +53,7 @@ type Options struct {
 	Host string // 127.0.0.1:port, the only accepted Host header
 
 	// PublicOrigin replaces Host behind tailscale serve, on a Unix socket only.
-	// User is then the Tailscale login let in without a link, if any.
+	// User is then the only Tailscale login let in, without a link.
 	PublicOrigin string
 	User         string
 

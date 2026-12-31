@@ -66,8 +66,8 @@ func (c *ClaudeCode) Check() error {
 // environment.
 const tokenEnv = "CLAUDE_CODE_OAUTH_TOKEN"
 
-// token reads TokenFile again at each run, so that a new token needs no
-// restart. The errors never hold the content.
+// token reads TokenFile again at each run, so that a new content needs
+// no restart. The errors never hold the content.
 func (c *ClaudeCode) token() (string, error) {
 	if c.TokenFile == "" {
 		return "", nil

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,13 +20,14 @@ const (
 	cookieDays = 30
 )
 
-// access lets in only the browser that opened the one-time link or, with a
-// user, every browser that tailscale serve identifies as that user.
+// access lets in only the browser that opened the one-time link or, behind
+// tailscale serve, every browser that it identifies as the user.
 type access struct {
 	host      string // the only accepted Host header
-	forwarded string // the only accepted X-Forwarded-Host header, "" for no check
+	forwarded string // the only accepted X-Forwarded-Host header, "" without tailscale serve
 	origin    string // of the page in the browser
-	user      string // Tailscale login let in without a link, "" for link access
+	user      string // Tailscale login, the only one let in behind tailscale serve
+	mistake   sync.Once
 
 	mu     sync.Mutex
 	key    string // of the pending one-time link, "" once used
@@ -59,10 +61,10 @@ func randomKey() string {
 
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
-// newLink returns a link that works once. It replaces the pending one. With a
-// user there is no link.
+// newLink returns a link that works once. It replaces the pending one. Behind
+// tailscale serve there is no link.
 func (a *access) newLink() string {
-	if a.user != "" {
+	if a.forwarded != "" {
 		return ""
 	}
 	a.mu.Lock()
@@ -100,6 +102,21 @@ func only(h http.Header, name, value string) bool {
 	return len(v) == 1 && v[0] == value
 }
 
+// sent tells whether r has the header that tailscale serve writes, once and as
+// expected. The first other value is logged: it is most often a mistake in
+// config.yml, which the page must not reveal.
+func (a *access) sent(r *http.Request, name, want string) bool {
+	if want != "" && only(r.Header, name, want) {
+		return true
+	}
+	if got := r.Header.Values(name); len(got) > 0 {
+		a.mistake.Do(func() {
+			slog.Warn("request refused, check web.public_origin and web.tailscale_user", "header", name, "received", got, "expected", want)
+		})
+	}
+	return false
+}
+
 // embedded tells whether another site asked for r without the user going
 // there. SameSite does the same for the cookie. The other ports of the same
 // host are other sites here.
@@ -113,7 +130,7 @@ func embedded(r *http.Request) bool {
 func (a *access) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Another host name means DNS rebinding.
-		if r.Host != a.host || a.forwarded != "" && !only(r.Header, "X-Forwarded-Host", a.forwarded) {
+		if r.Host != a.host || a.forwarded != "" && !a.sent(r, "X-Forwarded-Host", a.forwarded) {
 			a.refuse(w)
 			return
 		}
@@ -123,9 +140,9 @@ func (a *access) guard(next http.Handler) http.Handler {
 			a.refuse(w)
 			return
 		}
-		if a.user != "" {
+		if a.forwarded != "" {
 			// tailscale serve removes this header from what the browser sent.
-			if !only(r.Header, "Tailscale-User-Login", a.user) || embedded(r) {
+			if !a.sent(r, "Tailscale-User-Login", a.user) || embedded(r) {
 				a.refuse(w)
 				return
 			}
@@ -140,7 +157,7 @@ func (a *access) guard(next http.Handler) http.Handler {
 			}
 			http.SetCookie(w, &http.Cookie{
 				Name: cookieName, Value: cookie, Path: "/", MaxAge: cookieDays * 24 * 3600,
-				HttpOnly: true, Secure: a.forwarded != "", SameSite: http.SameSiteStrictMode,
+				HttpOnly: true, SameSite: http.SameSiteStrictMode,
 			})
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
@@ -165,7 +182,7 @@ func (a *access) guard(next http.Handler) http.Handler {
 
 // remedy tells the user how to get in.
 func (a *access) remedy() string {
-	if a.user != "" {
+	if a.forwarded != "" {
 		return "Ouvre cette page depuis un appareil connecté à ton compte Tailscale."
 	}
 	return "Appuie sur Entrée dans le terminal de mcp-fudo-web pour ouvrir un nouveau lien."

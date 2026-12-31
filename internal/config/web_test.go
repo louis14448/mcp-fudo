@@ -187,6 +187,9 @@ func TestLoad_InvalidServerWebValues(t *testing.T) {
 			if !strings.Contains(strings.Join(w.Warnings, "\n"), "web."+key+" is invalid") {
 				t.Errorf("%s: %s gives no warning: %q", key, v, w.Warnings)
 			}
+			if len(w.InvalidServer) != 1 || !strings.Contains(w.InvalidServer[0], key) {
+				t.Errorf("%s: %s is not told apart: %q", key, v, w.InvalidServer)
+			}
 		}
 	}
 }
