@@ -229,7 +229,8 @@ function ended() {
   asked = false;
   // The view that holds the keyboard goes away: the keyboard goes on with the
   // report or the question.
-  const move = inProgress && !$("progress").hidden;
+  const move = follow || (inProgress && !$("progress").hidden);
+  follow = false;
   if (state.report) {
     if (move) focusNext = true;
     say("Rapport prêt : " + state.report.title);
@@ -277,7 +278,6 @@ function receive(next) {
       if (asked) atHome = false;
     }
   } else if (wasBusy || asked || (missed && !first && state.outcome && lastRun(state) !== before)) {
-    follow = false;
     ended();
   } else if (first && state.outcome && !state.report) {
     noReport();
@@ -314,15 +314,16 @@ $("form").addEventListener("submit", async (event) => {
   sending = true;
   failure = ready = null;
   const before = runs;
+  follow = true;
   show();
   const error = await post("/api/run", { question: $("question").value, model: $("model").value });
   sending = false;
   if (error) {
+    follow = false;
     failure = failed(error);
     say(error);
   } else {
     asked = runs === before; // else the live events were faster
-    follow = asked || busy();
     if (asked || busy()) {
       atHome = false;
       leaveReport();

@@ -7,8 +7,10 @@ const bottom = 30;
 const rowsBelow = 520; // px, columns are too narrow under it
 
 // Texts are measured to be placed: the font must be there first.
+let fontLoaded = false;
+const font = document.fonts.load("13px Inter").catch(() => {}).then(() => { fontLoaded = true; });
 export const fontReady = Promise.race([
-  document.fonts.load("13px Inter").catch(() => {}),
+  font,
   new Promise((done) => setTimeout(done, 1000)), // a slow font must not hold a report
 ]);
 
@@ -117,16 +119,20 @@ export function chart(plot, heading, say) {
   });
 
   let width = 0;
-  new ResizeObserver(() => {
-    const now = Math.floor(area.clientWidth);
-    if (now === 0 || now === width) return;
-    width = now;
+  const draw = () => {
     hideTip();
     current = -1;
     const rows = plot.kind === "rows" || (plot.kind === "columns" && width < rowsBelow);
     drawing = rows ? drawRows(plot, width) : drawUpright(plot, width);
     area.replaceChildren(drawing.svg);
+  };
+  new ResizeObserver(() => {
+    const now = Math.floor(area.clientWidth);
+    if (now === 0 || now === width) return;
+    width = now;
+    draw();
   }).observe(area);
+  if (!fontLoaded) font.then(() => { if (width) draw(); });
   return box;
 }
 
