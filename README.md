@@ -115,7 +115,7 @@ claude mcp add fudo -- docker run --rm -i --read-only --cap-drop ALL \
 
 The web app turns a question into an HTML and PDF report. The image `ghcr.io/louis14448/mcp-fudo-web` (linux/amd64, same tags as above) holds the web app, the MCP server and a headless browser. It opens no network port: it listens on a Unix socket, and `tailscale serve` brings your devices to it over HTTPS.
 
-The server needs Docker with Compose, Tailscale with HTTPS certificates enabled, and [Claude Code](https://code.claude.com/docs) installed for your user with its native installer. The image does not contain Claude Code: the container uses the one of the server, read-only.
+The server needs Docker with Compose, Tailscale 1.94 or later with HTTPS certificates enabled, and [Claude Code](https://code.claude.com/docs) installed for your user with its native installer. The image does not contain Claude Code: the container uses the one of the server, read-only.
 
 **Install**, as your normal user, in a folder of your choice:
 
@@ -151,7 +151,7 @@ web:
 
 **Open** `https://your-server.your-tailnet.ts.net:8443` from any device signed in to your Tailscale account. The reports are also in `reports/`.
 
-**Update**: `sudo docker compose pull && sudo docker compose up -d --wait`. Claude Code follows the updates of the server. The token lasts one year: when it is refused, run `claude setup-token` again and replace the content of `claude-token`; no restart is needed. After a change in `config.yml`, run `sudo docker compose restart`.
+**Update**: `sudo docker compose pull && sudo docker compose up -d --wait`. Claude Code follows the updates of the server. The token lasts one year: when it is refused, run `claude setup-token` again and replace the content of `claude-token`. After a change in `claude-token` or `config.yml`, run `sudo docker compose restart`.
 
 **Stop**: `sudo docker compose down`, and `sudo tailscale serve --https=8443 off` to remove the address. Do not use `tailscale serve reset` if other services use Tailscale Serve: it removes them all.
 
@@ -159,8 +159,8 @@ What to know about the access:
 
 - Only `tailscale_user` gets in, by the identity header that Tailscale Serve writes. Tailscale identifies a device, not a person: whoever uses one of your devices, and any program on it, the server included, gets in as you.
 - The socket and its folder must stay private to your user (`run/` in mode 700): a program that can open the socket can claim to be you.
-- Never use `tailscale funnel` or a `ports:` entry for this app. The app also refuses to use the identity header on a network port.
-- Without `tailscale_user`, the app prints a one-time link in `docker compose logs` instead.
+- Never use `tailscale funnel` or a `ports:` entry for this app. The app also refuses to use the identity header on a network port, and to start when others can write in `run/`.
+- `listen`, `public_origin` and `tailscale_user` go together. If your page is refused, `sudo docker compose logs` shows the name or login that does not match.
 - The Chromium sandbox cannot start in a container without extra rights, hence `--no-sandbox`. This browser only opens the reports made by the app, which can neither run a script nor load anything from outside.
 
 ### CLI agent (OpenRouter)
