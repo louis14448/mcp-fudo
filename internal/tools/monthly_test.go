@@ -377,6 +377,7 @@ func TestByMonth_refusesWithoutRequest(t *testing.T) {
 	for name, args := range map[string]map[string]any{
 		"25 months":     {"t1": "2024-12-31", "t2": "2026-12-01", "group_by": "month"},
 		"unknown value": {"t1": "2026-01-01", "t2": "2026-03-31", "group_by": "week"},
+		"not a text":    {"t1": "2026-01-01", "t2": "2026-03-31", "group_by": []any{"month"}},
 		"bad date":      {"t1": "01/01/2026", "t2": "2026-03-31", "group_by": "month"},
 		"wrong order":   {"t1": "2026-03-31", "t2": "2026-01-01", "group_by": "month"},
 	} {
@@ -453,6 +454,20 @@ func TestByMonth_cancelledContext(t *testing.T) {
 	}
 	if len(f.periods) > monthConcurrency {
 		t.Errorf("%d requests after the cancellation", len(f.periods))
+	}
+}
+
+// A month that succeeds while the call is cancelled starts no other request.
+func TestByMonth_noRequestAfterCancellation(t *testing.T) {
+	monthConcurrencyForTest(t, 1)
+	args := map[string]any{"t1": "2026-01-01", "t2": "2026-12-31", "group_by": "month"}
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &monthlyFake{answer: func(string) ([]byte, error) { cancel(); return []byte(`{}`), nil }}
+	for want := 1; want <= 2; want++ { // the second call starts already cancelled
+		_, err := toolNamed(t, All(f.client()), "get_sales_summary").Handler(ctx, args)
+		if !errors.Is(err, context.Canceled) || len(f.periods) != 1 {
+			t.Errorf("call %d: err = %v, %d requests, want 1", want, err, len(f.periods))
+		}
 	}
 }
 

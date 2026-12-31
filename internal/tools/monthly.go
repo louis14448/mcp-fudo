@@ -43,6 +43,11 @@ type summaryFetch func(ctx context.Context, t1, t2 string) ([]byte, error)
 // calendar month with group_by=month.
 func summary(ctx context.Context, params map[string]any, fetch summaryFetch) (string, error) {
 	t1, t2 := stringParam(params, "t1"), stringParam(params, "t2")
+	if v := params["group_by"]; v != nil {
+		if _, ok := v.(string); !ok {
+			return "", errors.New("invalid group_by: expected the text month")
+		}
+	}
 	switch g := stringParam(params, "group_by"); g {
 	case "":
 		data, err := fetch(ctx, t1, t2)
@@ -181,13 +186,17 @@ func fetchSpans(ctx context.Context, spans []monthSpan, fetch summaryFetch) (dat
 				if i >= len(spans) {
 					return
 				}
+				if err := ctx.Err(); err != nil {
+					errs[i] = err
+					continue
+				}
 				if stopped != nil {
 					errs[i] = fmt.Errorf("not requested, an earlier request failed: %w", stopped)
 					continue
 				}
 				data[i], errs[i] = fetchSpan(ctx, spans[i], fetch)
 				if err := errs[i]; err != nil {
-					final := ctx.Err() != nil || errors.Is(err, fudo.ErrRateLimit) || errors.Is(err, fudo.ErrUnauthorized)
+					final := errors.Is(err, fudo.ErrRateLimit) || errors.Is(err, fudo.ErrUnauthorized)
 					mu.Lock()
 					failures++
 					if stop == nil && (final || failures >= maxMonthFailures) {
