@@ -111,6 +111,58 @@ claude mcp add fudo -- docker run --rm -i --read-only --cap-drop ALL \
 - Keep the file private with `chmod 600 config.yml`; `--user` then lets the container read it. The image runs by default as an unprivileged user (uid 65532), which cannot read your file: the server then stops with `permission denied`. With rootless Podman, add `--userns=keep-id`; with rootless Docker, use `--user 0:0` instead (root in the container is then your own user).
 - If SELinux blocks the mounted file, add `--security-opt label=disable`.
 
+### Web app on your own server (Docker Compose and Tailscale)
+
+The web app turns a question into an HTML and PDF report. The image `ghcr.io/louis14448/mcp-fudo-web` (linux/amd64, same tags as above) holds the web app, the MCP server and a headless browser. It opens no network port: it listens on a Unix socket, and `tailscale serve` brings your devices to it over HTTPS.
+
+The server needs Docker with Compose, Tailscale 1.94 or later with HTTPS certificates enabled, and [Claude Code](https://code.claude.com/docs) installed for your user with its native installer. The image does not contain Claude Code: the container uses the one of the server, read-only.
+
+**Install**, as your normal user, in a folder inside your home folder that no other account can write to:
+
+```bash
+umask 077
+mkdir -p run reports
+# compose.yml: copy compose.example.yml
+# config.yml:  copy config.example.yml, fill in fudo:, then replace web: as below
+printf 'HOST_HOME=%s\nHOST_USER=%s:%s\n' "$HOME" "$(id -u)" "$(id -g)" > .env
+
+claude setup-token      # signs in with your Claude subscription and prints a token
+nano claude-token       # paste the token, alone on one line
+
+chmod 600 config.yml claude-token
+sudo docker compose up -d --wait
+sudo tailscale serve --bg --https=8443 "unix:$PWD/run/web.sock"
+```
+
+```yaml
+web:
+  listen: unix:/run/mcp-fudo/web.sock
+  public_origin: https://your-server.your-tailnet.ts.net:8443 # as in the address bar
+  tailscale_user: you@example.com                             # your Tailscale login
+  claude_command: /home/you/.local/bin/claude
+  claude_token_file: /claude-token
+  chrome_command: chromium-headless-shell --no-sandbox
+  reports_dir: /reports
+  model: sonnet
+  max_usd: 1
+  max_tool_calls: 25
+  max_minutes: 10
+```
+
+**Open** `https://your-server.your-tailnet.ts.net:8443` from any device signed in to your Tailscale account. The reports are also in `reports/`.
+
+**Update**: `sudo docker compose pull && sudo docker compose up -d --wait`. Claude Code follows the updates of the server. The token lasts one year: when it is refused, run `claude setup-token` again and replace the content of `claude-token`. After a change in `claude-token` or `config.yml`, run `sudo docker compose restart`.
+
+**Stop**: `sudo docker compose down`, and `sudo tailscale serve --https=8443 off` to remove the address. Do not use `tailscale serve reset` if other services use Tailscale Serve: it removes them all.
+
+What to know about the access:
+
+- Only `tailscale_user` gets in, by the identity header that Tailscale Serve writes. Tailscale identifies a device, not a person: whoever uses one of your devices, and any program on it, the server included, gets in as you.
+- The socket and its folder must stay private to your user (`run/` in mode 700, below folders that only you can change): a program that can open the socket can claim to be you.
+- Never use `tailscale funnel` or a `ports:` entry for this app. The app also refuses to use the identity header on a network port, and to start when others have any access to `run/`.
+- `listen`, `public_origin` and `tailscale_user` go together. If your page is refused, `sudo docker compose logs` shows the name or login that does not match.
+- The Chromium sandbox cannot start in a container without extra rights, hence `--no-sandbox`. This browser only opens the reports made by the app, which can neither run a script nor load anything from outside.
+
 ### CLI agent (OpenRouter)
 
 Interactive conversational agent that calls FUDO tools to answer questions:

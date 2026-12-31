@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -63,6 +65,7 @@ var scripts = map[string][]string{
 	"fudo-refused":   {initLine, callEvent("m1", "a"), resultEvent("a", "fudo: authenticate returned 401", true), success(answerOK)},
 	"bad-answer":     {initLine, callEvent("m1", "a"), resultEvent("a", "{}", false), success(`{"title":3}`)},
 	"logged-out":     {initLine, `{"type":"assistant","error":"authentication_failed","message":{"id":"m","content":[{"type":"text","text":"Not logged in"}]}}`, `{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}`, "exit 1"},
+	"tells-token":    {initLine, `{"type":"assistant","error":"authentication_failed","message":{"id":"m","content":[{"type":"text","text":"bad TOKEN"}]}}`, "exit 1"},
 	"no-init":        {callEvent("m1", "a"), resultEvent("a", "{}", false), success(answerOK)},
 	"usage-limit":    {initLine, `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":false}}`, `{"type":"result","subtype":"success","is_error":true,"result":"limit"}`, "exit 1"},
 }
@@ -132,6 +135,10 @@ func fakeClaude(mode, dir string, args []string) {
 		return
 	}
 	for _, e := range scripts[mode] {
+		if mode == "tells-token" {
+			e = strings.Replace(e, "TOKEN", os.Getenv(tokenEnv), 1)
+			fmt.Fprintln(os.Stderr, "env:", os.Getenv(tokenEnv))
+		}
 		if code, isExit := strings.CutPrefix(e, "exit "); isExit {
 			n, _ := strconv.Atoi(code)
 			os.Exit(n)
@@ -404,5 +411,72 @@ func TestSystemPrompt(t *testing.T) {
 	got := systemPrompt(time.Date(2026, 12, 31, 1, 30, 0, 0, time.UTC))
 	if !strings.Contains(got, "Wednesday 2026-12-30") || strings.Contains(got, "%!") || !strings.Contains(got, tools.MarkerCalls) {
 		t.Errorf("prompt = %s", got)
+	}
+}
+
+func TestRun_TokenFile(t *testing.T) {
+	const token = "sk-ant-oat01-invented"
+	path := filepath.Join(t.TempDir(), "token")
+	write := func(text string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	try := func(mode string) (Result, string) {
+		dir := t.TempDir()
+		c := &ClaudeCode{Command: []string{os.Args[0], "--", "fake-claude", mode, dir}, Server: os.Args[0], Config: "/c.yml", TokenFile: path}
+		r := c.Run(context.Background(), Request{Question: "?", Model: "haiku", MaxUSD: 1, MaxCalls: 5, MaxTime: 30 * time.Second}, func(Call) {})
+		if (c.Check() == nil) != (r.Status != Failed || mode == "logged-out") {
+			t.Errorf("Check() = %v, status %d", c.Check(), r.Status)
+		}
+		seen, _ := os.ReadFile(filepath.Join(dir, "seen.json"))
+		return r, string(seen)
+	}
+
+	t.Setenv("ANTHROPIC_API_KEY", "invented")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "from-the-environment")
+	write(token+"\n", 0o600)
+	r, seen := try("complete")
+	if r.Status != Complete || !strings.Contains(seen, `"CLAUDE_CODE_OAUTH_TOKEN=`+token+`"`) ||
+		strings.Contains(seen, "from-the-environment") || strings.Contains(seen, "ANTHROPIC_") || strings.Count(seen, token) != 1 {
+		t.Errorf("status %d, claude got %s", r.Status, seen)
+	}
+	if r, _ := try("logged-out"); !strings.Contains(r.Reason, "claude setup-token") {
+		t.Errorf("refused token: %q", r.Reason)
+	}
+
+	for name, prepare := range map[string]func(){
+		"empty":              func() { write(" \n", 0o600) },
+		"two lines":          func() { write(token+"\n"+token, 0o600) },
+		"readable by others": func() { write(token, 0o644) },
+		"missing":            func() { _ = os.Remove(path) },
+	} {
+		prepare()
+		r, seen := try("complete")
+		if r.Status != Failed || !strings.Contains(r.Reason, "claude_token_file") || strings.Contains(r.Reason, token) || seen != "" {
+			t.Errorf("%s: status %d, reason %q, claude started: %v", name, r.Status, r.Reason, seen != "")
+		}
+	}
+}
+
+func TestRun_TokenIsNotLogged(t *testing.T) {
+	const token = "sk-ant-oat01-invented"
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	former := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	defer slog.SetDefault(former)
+	c := &ClaudeCode{Command: []string{os.Args[0], "--", "fake-claude", "tells-token", t.TempDir()}, Server: os.Args[0], Config: "/c.yml", TokenFile: path}
+	r := c.Run(context.Background(), Request{Question: "?", Model: "haiku", MaxUSD: 1, MaxCalls: 5, MaxTime: 30 * time.Second}, func(Call) {})
+	if r.Status != Failed || strings.Contains(r.Reason, token) || strings.Contains(log.String(), token) ||
+		!strings.Contains(log.String(), "bad [token]") || !strings.Contains(log.String(), "env: [token]") {
+		t.Errorf("status %d, reason %q, log %s", r.Status, r.Reason, log.String())
 	}
 }

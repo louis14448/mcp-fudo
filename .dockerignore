@@ -1,7 +1,11 @@
-# Allowlist: only the Go sources of the server enter the build context, so
-# config.yml, *.token, .claude/ and bin/ never can.
+# Allowlist: only the Go sources of the two images and the files
+# they embed enter the build context, so config.yml, *.token, .claude/ and bin/ never can.
 *
 !go.mod
 !go.sum
 !cmd/server/**/*.go
 !internal/**/*.go
+!cmd/web/**/*.go
+!internal/report/report.html.tmpl
+!internal/report/schema.json
+!internal/web/static/*

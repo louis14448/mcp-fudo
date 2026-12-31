@@ -27,6 +27,10 @@ type ClaudeCode struct {
 	Command []string // claude and its own arguments
 	Server  string   // absolute path of mcp-fudo-server
 	Config  string   // absolute path of config.yml, read by the server only
+
+	// TokenFile holds the token of claude setup-token: the subscription, on a
+	// login of its own. "" for the login in the home folder.
+	TokenFile string
 }
 
 const (
@@ -54,7 +58,35 @@ func (c *ClaudeCode) Check() error {
 	if info, err := os.Stat(c.Server); err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
 		return fmt.Errorf("Le serveur de données mcp-fudo-server est introuvable (%s). Compile-le à côté de mcp-fudo-web.", c.Server)
 	}
-	return nil
+	_, err := c.token()
+	return err
+}
+
+// tokenEnv carries the token to claude. The app never takes it from its own
+// environment.
+const tokenEnv = "CLAUDE_CODE_OAUTH_TOKEN"
+
+// token reads TokenFile again at each run, so that a new content needs
+// no restart. The errors never hold the content.
+func (c *ClaudeCode) token() (string, error) {
+	if c.TokenFile == "" {
+		return "", nil
+	}
+	info, err := os.Stat(c.TokenFile)
+	if err != nil {
+		return "", fmt.Errorf("Le jeton de Claude est introuvable (web.claude_token_file : %s).", c.TokenFile)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("Le jeton de Claude est lisible par d'autres comptes. Protège le fichier de web.claude_token_file : chmod 600 %s", c.TokenFile)
+	}
+	data, err := os.ReadFile(c.TokenFile)
+	if err != nil {
+		return "", fmt.Errorf("Le jeton de Claude est illisible (web.claude_token_file : %s).", c.TokenFile)
+	}
+	if fields := strings.Fields(string(data)); len(fields) == 1 {
+		return fields[0], nil
+	}
+	return "", fmt.Errorf("Le fichier de web.claude_token_file doit contenir le jeton de « claude setup-token » et rien d'autre (%s).", c.TokenFile)
 }
 
 // mcpConfig is the MCP configuration of one run: paths and limits, never a
@@ -119,8 +151,20 @@ func (c *ClaudeCode) Run(ctx context.Context, req Request, onCall func(Call)) Re
 	return r
 }
 
+// withoutToken returns the end of a text of claude that is safe to log.
+func withoutToken(text, token string) string {
+	if token != "" {
+		text = strings.ReplaceAll(text, token, "[token]")
+	}
+	return text[max(0, len(text)-2000):] // shorter than tail, which can cut a token
+}
+
 // run starts claude, follows it to its end and tells how it ended.
 func (c *ClaudeCode) run(ctx context.Context, req Request, s *stream, start time.Time) (Status, string) {
+	token, err := c.token()
+	if err != nil {
+		return Failed, err.Error()
+	}
 	dir, err := os.MkdirTemp("", "fudo-web-")
 	if err != nil {
 		slog.Error("temporary folder", "error", err)
@@ -137,8 +181,11 @@ func (c *ClaudeCode) run(ctx context.Context, req Request, s *stream, start time
 
 	cmd := exec.Command(c.Command[0], c.args(req, mcpFile, start)...)
 	cmd.Dir, cmd.Env = work, environ()
+	if token != "" {
+		cmd.Env = append(cmd.Env, tokenEnv+"="+token)
+	}
 	cmd.Stdin = strings.NewReader("Question :\n" + req.Question + "\n")
-	stderr := &tail{limit: 2000}
+	stderr := &tail{limit: 4000}
 	cmd.Stderr = stderr
 	cmd.WaitDelay = time.Second
 	proc.Isolate(cmd)
@@ -167,7 +214,10 @@ func (c *ClaudeCode) run(ctx context.Context, req Request, s *stream, start time
 	}
 	status, reason := s.outcome(req)
 	if status == Failed {
-		slog.Warn("run failed", "reason", reason, "exit", waitErr, "claude", s.errorText, "stderr", stderr.String())
+		slog.Warn("run failed", "reason", reason, "exit", waitErr, "claude", withoutToken(s.errorText, token), "stderr", withoutToken(stderr.String(), token))
+		if s.loggedOut && token != "" {
+			reason = "Claude refuse le jeton de l'abonnement, peut-être expiré. Crée-en un autre avec « claude setup-token » et remplace le contenu de " + c.TokenFile + "."
+		}
 	}
 	return status, reason
 }

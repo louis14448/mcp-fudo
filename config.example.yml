@@ -21,5 +21,11 @@ web: # optional, local web app only; every value below is the default
   max_usd: 1                                  # caps per question, all above zero
   max_tool_calls: 25
   max_minutes: 10
+  # On a server, behind tailscale serve (see README.md). The first three go
+  # together. Without them, the app listens on 127.0.0.1 and opens with a one-time link.
+  # listen: unix:/run/mcp-fudo/web.sock
+  # public_origin: https://your-server.your-tailnet.ts.net:8443
+  # tailscale_user: you@example.com           # the only account let in, without a link
+  # claude_token_file: /claude-token          # made by `claude setup-token`
 
 log_level: info

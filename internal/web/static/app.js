@@ -5,7 +5,7 @@ import { renderReport } from "./report.js";
 const $ = (id) => document.getElementById(id);
 const appName = document.title;
 const retryDelay = 3000;
-const expired = "Accès expiré. Appuie sur Entrée dans le terminal de mcp-fudo-web.";
+const expired = "Accès expiré. " + document.body.dataset.remedy;
 const silent = "L'application ne répond plus. Si elle est arrêtée, relance mcp-fudo-web.";
 
 let state = null; // the last one received
@@ -372,6 +372,8 @@ async function loadReport(name) {
     const answer = await fetch("/api/reports/" + encodeURIComponent(name));
     if (request !== loading) return;
     if (answer.status === 403) shown = null;
+    // tailscale serve answers in place of the app when the app is stopped.
+    if (answer.status > 500) throw new Error("no answer from the app");
     // A name such as ".." leads to another address, which answers without JSON.
     const body = answer.status === 403 ? { error: expired } :
       answer.headers.get("Content-Type")?.startsWith("application/json") ? await answer.json() : { error: "Ce rapport n'existe pas ou plus." };
