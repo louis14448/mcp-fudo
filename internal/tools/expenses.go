@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"sort"
 
 	"github.com/louisbiancherin/mcp-fudo/internal/fudo"
 )
@@ -13,7 +14,7 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 	return []Definition{
 		{
 			Name:        "get_expenses",
-			Description: "Dépenses détaillées avec fournisseur, catégorie et paiements. Toutes les pages sont récupérées automatiquement. Période = date de la dépense (champ date), pas date de saisie dans FUDO (createdAt).",
+			Description: "Dépenses détaillées avec fournisseur, catégorie et paiements. Toutes les pages sont récupérées automatiquement. Période = date de la dépense (champ date), pas date de saisie dans FUDO (createdAt). Contient aussi les dépenses annulées (champ canceled), à exclure d'un total.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
@@ -24,7 +25,7 @@ func expensesDefs(client fudo.FudoClient) []Definition {
 		},
 		{
 			Name:        "get_expenses_summary",
-			Description: "Résumé agrégé des dépenses sur une période : nombre, total, total impayé. Période = date de la dépense, pas date de saisie dans FUDO. OK sur longues périodes.",
+			Description: "Résumé agrégé des dépenses sur une période : nombre, total, total impayé, sans les dépenses annulées. Période = date de la dépense, pas date de saisie dans FUDO. OK sur longues périodes.",
 			Params: []Param{
 				{Name: "t1", Description: "Date début YYYY-MM-DD", Required: true},
 				{Name: "t2", Description: "Date fin YYYY-MM-DD, incluse", Required: true},
@@ -65,6 +66,12 @@ func getExpenses(ctx context.Context, client fudo.FudoClient, params map[string]
 	if err != nil {
 		return "", err
 	}
+
+	// FUDO sorts by entry date, the order its pages were checked with. An
+	// expense can be typed in weeks late, so the answer follows its own date.
+	sort.SliceStable(doc.Data, func(i, j int) bool {
+		return attrStr(doc.Data[i].Attributes, "date") > attrStr(doc.Data[j].Attributes, "date")
+	})
 
 	result, err := json.Marshal(resolveJSONAPI(doc))
 	if err != nil {

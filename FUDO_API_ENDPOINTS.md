@@ -367,10 +367,10 @@ GET /v1alpha1/expenses/?sort=-createdAt
         "amount": 50000.0,
         "canceled": null,
         "createdAt": "2026-05-24T19:44:58Z",
-        "date": "2026-04-23",
+        "date": "2026-05-23",
         "description": "",
         "dueDate": null,
-        "paymentDate": "2026-04-23",
+        "paymentDate": "2026-05-23",
         "status": "PAID"
       },
       "relationships": {

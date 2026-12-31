@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -210,5 +211,35 @@ func TestGetExpenses_refusesBadDates(t *testing.T) {
 				t.Errorf("%s(%s, %s): expected an error", name, dates[0], dates[1])
 			}
 		}
+	}
+}
+
+// An expense typed in late has a recent createdAt and an old date: the list
+// follows the date, latest first, and keeps the order of FUDO for one day.
+func TestGetExpenses_sortedByExpenseDate(t *testing.T) {
+	mock := &mockClient{
+		getFunc: func(ctx context.Context, path string, params url.Values) ([]byte, error) {
+			return []byte(`{"data":[
+				{"type":"Expense","id":"4","attributes":{"date":"2026-05-02","createdAt":"2026-06-20T15:00:00Z"}},
+				{"type":"Expense","id":"3","attributes":{"date":"2026-05-30","createdAt":"2026-06-01T15:00:00Z"}},
+				{"type":"Expense","id":"2","attributes":{"date":"2026-05-02","createdAt":"2026-05-02T15:00:00Z"}}
+			],"links":{"next":null}}`), nil
+		},
+	}
+	def := findDef(expensesDefs(mock), "get_expenses")
+	result, err := def.Handler(context.Background(), map[string]any{"t1": "2026-05-01", "t2": "2026-05-31"})
+	if err != nil {
+		t.Fatalf("Handler() error = %v", err)
+	}
+	var items []map[string]any
+	if err := json.Unmarshal([]byte(result), &items); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, item := range items {
+		got = append(got, fmt.Sprint(item["id"]))
+	}
+	if want := "3 4 2"; strings.Join(got, " ") != want {
+		t.Errorf("ids = %v, want %s", got, want)
 	}
 }
