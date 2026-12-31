@@ -208,6 +208,17 @@ func TestGrouped_filters(t *testing.T) {
 	wantLines(t, a, "(sans fournisseur)#<nil> 9/1 2026-03=9/1")
 }
 
+// A known supplier without expenses in a known category is zero, not an unknown
+// name.
+func TestGrouped_filtersWithNothingInCommon(t *testing.T) {
+	for _, by := range []string{"month,category", "month,provider"} {
+		a := grouped(t, &groupedFake{rows: demoRows}, map[string]any{"group_by": by, "category": "cat dos", "provider": "demo uno"})
+		if len(a.Groups) != 0 || a.Total != (expenseFigure{}) || a.Category != "CAT DOS" || a.Provider != "Demo Uno" || len(a.Months) != 3 {
+			t.Errorf("%s: %+v", by, a)
+		}
+	}
+}
+
 // A name that is not found is never taken for zero, nor for a longer name: the
 // error gives the names to choose from.
 func TestGrouped_unknownName(t *testing.T) {
@@ -215,9 +226,9 @@ func TestGrouped_unknownName(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "(sans catégorie), CAT DOS, CAT UNO") {
 		t.Errorf("error = %v", err)
 	}
-	// Only the suppliers of the category asked are proposed.
-	_, err = groupedCall(&groupedFake{rows: demoRows}, map[string]any{"category": "CAT DOS", "provider": "Demo Uno"})
-	if err == nil || !strings.HasSuffix(err.Error(), ": Demo Dos") {
+	// With both filters, each name is looked for in the whole period.
+	_, err = groupedCall(&groupedFake{rows: demoRows}, map[string]any{"category": "CAT DOS", "provider": "Demo"})
+	if err == nil || !strings.HasSuffix(err.Error(), ": (sans fournisseur), Demo Dos, Demo Uno") {
 		t.Errorf("error = %v", err)
 	}
 	_, err = groupedCall(&groupedFake{}, map[string]any{"category": "CAT"})

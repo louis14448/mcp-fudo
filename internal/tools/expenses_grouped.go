@@ -156,12 +156,17 @@ func groupExpenses(ctx context.Context, client fudo.FudoClient, t1, t2, groupBy 
 		answer.Check = fmt.Sprintf("different: the expenses read are %v (%v expenses), not period_total: these figures may be incomplete, say it in the report", read.Amount, read.Count)
 	}
 
-	if lines, answer.Category, err = filterExpenses(lines, byCategory, category, t1, t2); err != nil {
+	// Both names are looked for in the whole period: a supplier without expenses
+	// in the category is zero, not an unknown name.
+	if answer.Category, err = findExpenseName(lines, byCategory, category, t1, t2); err != nil {
 		return "", err
 	}
-	if lines, answer.Provider, err = filterExpenses(lines, byProvider, provider, t1, t2); err != nil {
+	if answer.Provider, err = findExpenseName(lines, byProvider, provider, t1, t2); err != nil {
 		return "", err
 	}
+	lines = slices.DeleteFunc(lines, func(l expenseLine) bool {
+		return !l.category.isNamed(category) || !l.provider.isNamed(provider)
+	})
 	answer.Months, answer.Groups, answer.Total = addUpExpenses(lines, dim, spans)
 	out, err := json.Marshal(answer)
 	if err != nil {
@@ -170,31 +175,32 @@ func groupExpenses(ctx context.Context, client fudo.FudoClient, t1, t2, groupBy 
 	return string(out), nil
 }
 
-// filterExpenses keeps the lines whose category or supplier has this name,
-// upper or lower case, and gives the name as FUDO writes it. An empty name
-// keeps every line. A name without a line is an error with the names of the
-// period, so that a misspelled name is not taken for zero.
-func filterExpenses(lines []expenseLine, dim expenseDimension, name, t1, t2 string) ([]expenseLine, string, error) {
+// isNamed tells whether r has this name, upper or lower case. Every r has the
+// empty name, which is no filter.
+func (r expenseRef) isNamed(name string) bool {
+	return name == "" || strings.EqualFold(strings.TrimSpace(r.name), name)
+}
+
+// findExpenseName gives the name of a category or supplier as FUDO writes it.
+// A name without a line is an error with the names of the period, so that a
+// misspelled name is not taken for zero.
+func findExpenseName(lines []expenseLine, dim expenseDimension, name, t1, t2 string) (string, error) {
 	if name == "" {
-		return lines, "", nil
+		return "", nil
 	}
-	var kept []expenseLine
+	if len(lines) == 0 {
+		return "", fmt.Errorf("no expense from %s to %s", t1, t2)
+	}
 	var names []string
 	for _, l := range lines {
 		ref := l.ref(dim)
-		names = append(names, ref.name)
-		if strings.EqualFold(strings.TrimSpace(ref.name), name) {
-			kept = append(kept, l)
+		if ref.isNamed(name) {
+			return ref.name, nil
 		}
-	}
-	if len(kept) > 0 {
-		return kept, kept[0].ref(dim).name, nil
-	}
-	if len(names) == 0 {
-		return nil, "", fmt.Errorf("no expense from %s to %s", t1, t2)
+		names = append(names, ref.name)
 	}
 	slices.Sort(names)
-	return nil, "", fmt.Errorf("no expense for %q from %s to %s. Exact names of the %s with expenses in this period: %s",
+	return "", fmt.Errorf("no expense for %q from %s to %s. Exact names of the %s with expenses in this period: %s",
 		name, t1, t2, dim.plural, strings.Join(slices.Compact(names), ", "))
 }
 
